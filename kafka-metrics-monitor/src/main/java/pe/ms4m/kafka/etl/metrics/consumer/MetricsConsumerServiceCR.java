@@ -33,17 +33,35 @@ public class MetricsConsumerServiceCR {
     @KafkaListener(topics = "metrics.received", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
     public void consumeReceived(ConsumerRecord<String, String> record, Acknowledgment ack) {
         try {
-            String value = record.value();
-            JsonNode node = mapper.readTree(value);
+            try {
+                String value = record.value();
 
-            String microservice = node.get("microservice").asText();
-            String topic = node.get("topic").asText();
+                // Log del JSON crudo
+                log.info("RAW JSON RECEIVED: {}", value);
 
-            log.debug("Received event: microservice={}, topic={}", microservice, topic);
+                String cleanedValue = value;
+                if (value != null && value.startsWith("\"") && value.endsWith("\"")) {
+                    cleanedValue = value.substring(1, value.length() - 1);
+                    cleanedValue = cleanedValue.replace("\\\"", "\"");
+                    log.debug("Cleaned JSON: {}", cleanedValue);
+                }
 
-            metricsRepository.incrementReceived(microservice, topic);
+                JsonNode node = mapper.readTree(cleanedValue);
 
-            ack.acknowledge();
+                // Verificar campos disponibles
+                log.info("Fields in JSON: {}", node.fieldNames());
+
+                String microservice = node.has("microservice") ? node.get("microservice").asText() : "MISSING";
+                String topic = node.has("topic") ? node.get("topic").asText() : "MISSING";
+
+                log.info("Parsed: microservice={}, topic={}", microservice, topic);
+
+                metricsRepository.incrementReceived(microservice, topic);
+                ack.acknowledge();
+
+            } catch (Exception e) {
+                log.error("Error processing received event: {}", e.getMessage(), e);
+            }
 
         } catch (Exception e) {
             log.error("Error processing received event: {}", e.getMessage(), e);

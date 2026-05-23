@@ -1,23 +1,42 @@
 package pe.ms4m.kafka.etl.metrics.aspect;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.stereotype.Component;
 import pe.ms4m.kafka.etl.metrics.service.KafkaMetricsPublisherService;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Map;
 
 @Aspect
-@RequiredArgsConstructor
+@Component
 @Slf4j
 public class KafkaMetricsAspect {
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final String microserviceName;
     private final KafkaMetricsPublisherService publisherService;
+
+    // Constructor explícito
+    public KafkaMetricsAspect(
+            @Qualifier("nonTransactionalKafkaTemplate") KafkaTemplate<String, Object> kafkaTemplate,
+            @Value("${spring.application.name:unknown}") String microserviceName,
+            KafkaMetricsPublisherService publisherService) {
+        this.kafkaTemplate = kafkaTemplate;
+        this.microserviceName = microserviceName;
+        this.publisherService = publisherService;
+    }
 
     private record ControlSenseIdInfo(String valueC4MRowId, boolean printTextRowId) {}
 
@@ -26,15 +45,36 @@ public class KafkaMetricsAspect {
      */
     @Around("execution(* *..GenericEtlKafkaListener.onMessage(..))")
     public Object countReceived(ProceedingJoinPoint joinPoint) throws Throwable {
+
         Object[] args = joinPoint.getArgs();
         String topic = extractTopic(args);
 
         if (topic != null) {
-            publisherService.publishReceived(topic);
-            log.debug("[ASPECT] RECEIVED event published for topic: {}", topic);
+            try {
+                Map<String, Object> event = new HashMap<>();
+                event.put("eventType", "received");
+                event.put("microservice", microserviceName);
+                event.put("topic", topic);
+                event.put("timestamp", System.currentTimeMillis());
+
+                String json = objectMapper.writeValueAsString(event);
+                kafkaTemplate.send("metrics.received", topic, json);
+                log.debug("[ASPECT] RECEIVED event published for topic: {}", topic);
+            } catch (Exception e) {
+                log.error("[ASPECT] Error publishing RECEIVED event: {}", e.getMessage());
+            }
         }
 
         return joinPoint.proceed();
+//        Object[] args = joinPoint.getArgs();
+//        String topic = extractTopic(args);
+//
+//        if (topic != null) {
+//            publisherService.publishReceived(topic);
+//            log.debug("[ASPECT] RECEIVED event published for topic: {}", topic);
+//        }
+//
+//        return joinPoint.proceed();
     }
 
     /**

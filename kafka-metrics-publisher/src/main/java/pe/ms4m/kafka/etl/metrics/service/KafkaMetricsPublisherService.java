@@ -1,8 +1,11 @@
 package pe.ms4m.kafka.etl.metrics.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
@@ -15,7 +18,9 @@ import java.util.Map;
 @Slf4j
 public class KafkaMetricsPublisherService {
 
+    @Qualifier("nonTransactionalKafkaTemplate")
     private final KafkaTemplate<String, Object> kafkaTemplate;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Value("${spring.application.name:unknown}")
@@ -29,8 +34,8 @@ public class KafkaMetricsPublisherService {
             event.put("topic", topic);
             event.put("timestamp", System.currentTimeMillis());
 
-            String json = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send("metrics.received", topic, json);
+            //String json = objectMapper.writeValueAsString(event);
+            kafkaTemplate.send("metrics.received", topic, event);
             log.debug("Published RECEIVED event for topic: {}", topic);
         } catch (Exception e) {
             log.error("Error publishing RECEIVED event: {}", e.getMessage(), e);
@@ -46,8 +51,8 @@ public class KafkaMetricsPublisherService {
             event.put("processingTimeMs", processingTimeMs);
             event.put("timestamp", System.currentTimeMillis());
 
-            String json = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send("metrics.success", topic, json);
+            //String json = objectMapper.writeValueAsString(event);
+            kafkaTemplate.send("metrics.success", topic, event);
             log.debug("Published SUCCESS event for topic: {}", topic);
         } catch (Exception e) {
             log.error("Error publishing SUCCESS event: {}", e.getMessage(), e);
@@ -69,7 +74,7 @@ public class KafkaMetricsPublisherService {
             event.put("timestamp", System.currentTimeMillis());
 
             String json = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send("metrics.dlt", topic, json);
+            kafkaTemplate.send("metrics.dlt", topic, event);
             log.warn("Published DLT event for topic: {}, errorType: {}", topic, errorType);
         } catch (Exception e) {
             log.error("Error publishing DLT event: {}", e.getMessage(), e);

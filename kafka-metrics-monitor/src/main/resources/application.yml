@@ -1,4 +1,8 @@
 #debug: true
+server:
+  port: ${SERVER_PORT:8060}
+  servlet:
+    context-path: /api
 
 spring:
   application:
@@ -52,11 +56,6 @@ spring:
       dle-event-interval: 60000
       shutdown-timeout: 10000
       auth-exception-retry-interval: 10s
-
-server:
-  port: ${SERVER_PORT:8060}
-  servlet:
-    context-path: /api
 
 logging:
   level:
