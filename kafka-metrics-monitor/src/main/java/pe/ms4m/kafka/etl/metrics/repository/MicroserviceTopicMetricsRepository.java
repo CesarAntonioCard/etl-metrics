@@ -1,0 +1,58 @@
+package pe.ms4m.kafka.etl.metrics.repository;
+
+import pe.ms4m.kafka.etl.metrics.entity.MicroserviceTopicMetricsEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface MicroserviceTopicMetricsRepository extends JpaRepository<MicroserviceTopicMetricsEntity, Long> {
+
+    Optional<MicroserviceTopicMetricsEntity> findByMicroserviceNameAndTopicName(String microserviceName, String topicName);
+
+    List<MicroserviceTopicMetricsEntity> findByMicroserviceName(String microserviceName);
+
+    List<MicroserviceTopicMetricsEntity> findByTopicName(String topicName);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+    INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, received_count, last_updated)
+    VALUES (:microserviceName, :topicName, 1, NOW())
+    ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+        received_count = "METRICS"."microservice_topic_metrics".received_count + 1,
+        last_updated = NOW()
+    """, nativeQuery = true)
+    void incrementReceived(@Param("microserviceName") String microserviceName,
+                           @Param("topicName") String topicName);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, success_count, last_updated)
+        VALUES (:microserviceName, :topicName, 1, NOW())
+        ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+            success_count = "METRICS"."microservice_topic_metrics".success_count + 1,
+            last_updated = NOW()
+        """, nativeQuery = true)
+    void incrementSuccess(@Param("microserviceName") String microserviceName,
+                          @Param("topicName") String topicName);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, dlt_count, last_updated)
+        VALUES (:microserviceName, :topicName, 1, NOW())
+        ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+            dlt_count = "METRICS"."microservice_topic_metrics".dlt_count + 1,
+            last_updated = NOW()
+        """, nativeQuery = true)
+    void incrementDlt(@Param("microserviceName") String microserviceName,
+                      @Param("topicName") String topicName);
+}
