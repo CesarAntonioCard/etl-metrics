@@ -1,10 +1,7 @@
 package pe.ms4m.kafka.etl.metrics.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PostConstruct;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -14,17 +11,21 @@ import java.util.HashMap;
 import java.util.Map;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class KafkaMetricsPublisherService {
 
-    @Qualifier("nonTransactionalKafkaTemplate")
     private final KafkaTemplate<String, Object> kafkaTemplate;
-
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Value("${spring.application.name:unknown}")
     private String microserviceName;
+
+    // Constructor with non-transactional template
+    public KafkaMetricsPublisherService(
+            @Qualifier("nonTransactionalKafkaTemplate") KafkaTemplate<String, Object> kafkaTemplate) {
+        this.kafkaTemplate = kafkaTemplate;
+        log.info("KafkaMetricsPublisherService initialized with non-transactional template");
+    }
 
     public void publishReceived(String topic) {
         try {
