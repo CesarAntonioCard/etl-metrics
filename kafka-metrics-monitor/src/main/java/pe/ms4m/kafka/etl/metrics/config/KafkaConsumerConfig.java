@@ -23,17 +23,16 @@ public class KafkaConsumerConfig {
     @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrapServers;
 
+    @Value("${spring.kafka.consumer.group-id}")
+    private String groupId;
+
     @Bean
     public ConsumerFactory<String, Object> consumerFactory() {
         Map<String, Object> props = new HashMap<>();
 
         // Conexión
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ConsumerConfig.GROUP_ID_CONFIG, "kafka-metrics-monitor-group");
-
-        // Deserializers con ErrorHandlingDeserializer
-//        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
-//        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
 
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
@@ -42,17 +41,15 @@ public class KafkaConsumerConfig {
         props.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, JsonDeserializer.class);
 
         props.put(JsonDeserializer.KEY_DEFAULT_TYPE, "java.lang.String");
-        //props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, "java.lang.Object");
 
         // CONFIGURACIÓN CRÍTICA - IGNORAR HEADERS
         props.put(JsonDeserializer.TRUSTED_PACKAGES, "*");
         props.put(JsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-        //props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, "pe.ms4m.kafka.etl.metrics.event.ReceivedEvent");
-
-        props.put(JsonDeserializer.TYPE_MAPPINGS,
-                "received:pe.ms4m.kafka.etl.metrics.event.ReceivedEvent," +
-                        "success:pe.ms4m.kafka.etl.metrics.event.SuccessEvent," +
-                        "dlt:pe.ms4m.kafka.etl.metrics.event.DLTMetricsEvent");
+//        props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, "pe.ms4m.kafka.etl.metrics.event.ReceivedEvent");
+//        props.put(JsonDeserializer.TYPE_MAPPINGS,
+//                "received:pe.ms4m.kafka.etl.metrics.event.ReceivedEvent," +
+//                        "success:pe.ms4m.kafka.etl.metrics.event.SuccessEvent," +
+//                        "dlt:pe.ms4m.kafka.etl.metrics.event.DLTMetricsEvent");
 
         // Timeouts
         props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 15000);

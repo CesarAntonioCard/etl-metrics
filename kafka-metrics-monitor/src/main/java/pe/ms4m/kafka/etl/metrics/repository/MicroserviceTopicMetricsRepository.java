@@ -9,12 +9,9 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Optional;
 
 @Repository
 public interface MicroserviceTopicMetricsRepository extends JpaRepository<MicroserviceTopicMetricsEntity, Long> {
-
-    Optional<MicroserviceTopicMetricsEntity> findByMicroserviceNameAndTopicName(String microserviceName, String topicName);
 
     List<MicroserviceTopicMetricsEntity> findByMicroserviceName(String microserviceName);
 
@@ -55,4 +52,10 @@ public interface MicroserviceTopicMetricsRepository extends JpaRepository<Micros
         """, nativeQuery = true)
     void incrementDlt(@Param("microserviceName") String microserviceName,
                       @Param("topicName") String topicName);
+
+    @Query(value = """
+        SELECT * FROM "METRICS"."microservice_topic_metrics"
+        WHERE (dlt_count > 0 AND :onlyDLTContain = true) OR (dlt_count = 0 AND :onlyDLTContain = false)
+        """, nativeQuery = true)
+    List<MicroserviceTopicMetricsEntity> finByDLTIsCero(@Param("onlyDLTContain") boolean onlyDLTContain);
 }

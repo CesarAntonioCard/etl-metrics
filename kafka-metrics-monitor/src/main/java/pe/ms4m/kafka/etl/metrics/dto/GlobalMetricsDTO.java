@@ -12,10 +12,11 @@ import java.util.List;
 @AllArgsConstructor
 public class GlobalMetricsDTO {
     private Long timestamp;
-    private Long totalMessagesReceived;
-    private Long totalMessagesSuccessfullyProcessed;
-    private Long totalMessagesPendingProcessing;
-    private Long totalMessagesDLQ;
+    private Long totalMsgReceived;
+    private Long totalMsgSuccessfullyProcessed;
+    private Long totalMsgPendingProcessing;
+    private Long totalMsgDLQ;
+    private Integer totalMicroservices;
     private Integer totalTopicsReceived;
     private Integer totalTopicsDLQ;
     private Double overallSuccessRate;

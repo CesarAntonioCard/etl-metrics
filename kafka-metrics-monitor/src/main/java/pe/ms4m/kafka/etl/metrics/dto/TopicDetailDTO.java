@@ -12,10 +12,10 @@ import java.util.Map;
 @AllArgsConstructor
 public class TopicDetailDTO {
     private String topic;
-    private Long received;
-    private Long success;
-    private Long dlt;
-    private Long pending;
+    private Long msgReceived;
+    private Long msgSuccess;
+    private Long msgDLT;
+    private Long msgPending;
     private Double successRate;
     private Map<String, ErrorTypeDetailDTO> errorTypes;
 }

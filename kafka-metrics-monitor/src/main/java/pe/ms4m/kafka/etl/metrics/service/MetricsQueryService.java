@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class MetricsQueryService {
 
+    private static final int LIMIT_ERROR_MESSAGES_SHOW = 3;
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
 
@@ -53,23 +54,28 @@ public class MetricsQueryService {
             long msDlt = entry.getValue().stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
             long msPending = msReceived - msSuccess - msDlt;
             double msSuccessRate = msReceived > 0 ? (msSuccess * 100.0 / msReceived) : 100.0;
+            long msTopics = entry.getValue().size();
+            long msTopicsDlt = entry.getValue().stream().filter(e -> e.getDltCount() > 0).count();
 
             microservices.add(MicroserviceSummaryDTO.builder()
                     .ms(msName)
-                    .received(msReceived)
-                    .success(msSuccess)
-                    .dlt(msDlt)
-                    .pending(msPending)
+                    .topics(msTopics)
+                    .topicsDlt(msTopicsDlt)
+                    .msgReceived(msReceived)
+                    .msgSuccess(msSuccess)
+                    .msgDLT(msDlt)
+                    .msgPending(msPending)
                     .successRate(msSuccessRate)
                     .build());
         }
 
         return GlobalMetricsDTO.builder()
                 .timestamp(System.currentTimeMillis())
-                .totalMessagesReceived(totalReceived)
-                .totalMessagesSuccessfullyProcessed(totalSuccess)
-                .totalMessagesPendingProcessing(totalPending)
-                .totalMessagesDLQ(totalDlt)
+                .totalMicroservices(byMicroservice.entrySet().size())
+                .totalMsgReceived(totalReceived)
+                .totalMsgSuccessfullyProcessed(totalSuccess)
+                .totalMsgPendingProcessing(totalPending)
+                .totalMsgDLQ(totalDlt)
                 .totalTopicsReceived((int) totalTopicsReceived)
                 .totalTopicsDLQ((int) totalTopicsDLQ)
                 .overallSuccessRate(overallSuccessRate)
@@ -108,27 +114,12 @@ public class MetricsQueryService {
                 continue;
             }
 
-            // Get errors for this topic (with limit of 3 messages per type)
+            // Get errors for this topic (with limit of 3 msgs per type)
             List<DltErrorEntity> errors = dltErrorsRepository
                     .findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(
                             microserviceName, metric.getTopicName());
 
-            Map<String, ErrorTypeDetailDTO> errorTypes = new LinkedHashMap<>();
-
-            for (DltErrorEntity error : errors) {
-                String errorType = error.getErrorType();
-                if (!errorTypes.containsKey(errorType)) {
-                    errorTypes.put(errorType, ErrorTypeDetailDTO.builder()
-                            .count(0L)
-                            .messages(new ArrayList<>())
-                            .build());
-                }
-                ErrorTypeDetailDTO detail = errorTypes.get(errorType);
-                detail.setCount(detail.getCount() + 1);
-                if (detail.getMessages().size() < 3) {
-                    detail.getMessages().add(error.getErrorMessage());
-                }
-            }
+            Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, true);
 
             long success = metric.getSuccessCount();
             long received = metric.getReceivedCount();
@@ -138,10 +129,10 @@ public class MetricsQueryService {
 
             topicsDLQ.add(TopicDetailDTO.builder()
                     .topic(metric.getTopicName())
-                    .received(received)
-                    .success(success)
-                    .dlt(dlt)
-                    .pending(pending)
+                    .msgReceived(received)
+                    .msgSuccess(success)
+                    .msgDLT(dlt)
+                    .msgPending(pending)
                     .successRate(topicSuccessRate)
                     .errorTypes(errorTypes)
                     .build());
@@ -150,10 +141,10 @@ public class MetricsQueryService {
         return MicroserviceDetailDTO.builder()
                 .ms(microserviceName)
                 .timestamp(System.currentTimeMillis())
-                .totalMessagesReceived(totalReceived)
-                .totalMessagesSuccessfullyProcessed(totalSuccess)
-                .totalMessagesPendingProcessing(totalPending)
-                .totalMessagesDLQ(totalDlt)
+                .totalMsgReceived(totalReceived)
+                .totalMsgSuccessfullyProcessed(totalSuccess)
+                .totalMsgPendingProcessing(totalPending)
+                .totalMsgDLQ(totalDlt)
                 .totalTopicsReceived((int) totalTopicsReceived)
                 .totalTopicsDLQ((int) totalTopicsDLQ)
                 .overallSuccessRate(successRate)
@@ -162,7 +153,7 @@ public class MetricsQueryService {
     }
 
     /**
-     * Specific topic metrics (all messages, no limit)
+     * Specific topic metrics (all msgs, no limit)
      */
     public TopicMetricsDTO getTopicMetrics(String topicName) {
         List<MicroserviceTopicMetricsEntity> metrics = metricsRepository.findByTopicName(topicName);
@@ -186,28 +177,14 @@ public class MetricsQueryService {
 
         // Get ALL errors for this topic (no limit)
         List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameOrderByOccurredAtDesc(topicName);
-
-        Map<String, ErrorTypeDetailDTO> errorTypes = new LinkedHashMap<>();
-
-        for (DltErrorEntity error : errors) {
-            String errorType = error.getErrorType();
-            if (!errorTypes.containsKey(errorType)) {
-                errorTypes.put(errorType, ErrorTypeDetailDTO.builder()
-                        .count(0L)
-                        .messages(new ArrayList<>())
-                        .build());
-            }
-            ErrorTypeDetailDTO detail = errorTypes.get(errorType);
-            detail.setCount(detail.getCount() + 1);
-            detail.getMessages().add(error.getErrorMessage());
-        }
+        Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, false);
 
         return TopicMetricsDTO.builder()
                 .topic(topicName)
-                .received(totalReceived)
-                .success(totalSuccess)
-                .dlt(totalDlt)
-                .pending(totalPending)
+                .msgReceived(totalReceived)
+                .msgSuccess(totalSuccess)
+                .msgDLT(totalDlt)
+                .msgPending(totalPending)
                 .successRate(successRate)
                 .microservices(microservices)
                 .errorTypes(errorTypes)
@@ -217,14 +194,40 @@ public class MetricsQueryService {
     /**
      * Get all topics
      */
-    public List<TopicMetricsDTO> getAllTopics() {
+    public ResponseTopicsDTO getAllTopics() {
+        ResponseTopicsDTO response = new ResponseTopicsDTO();
+        List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.findAll();
+        processGetTopics(allMetrics, listTopicsDetail, response);
+        return response;
+    }
 
+    /**
+     * Get all topics by filter DLT
+     */
+    public ResponseTopicsDTO getAllTopicsByContainDLT(boolean onlyDLTContain) {
+        ResponseTopicsDTO response = new ResponseTopicsDTO();
+        List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
+        List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.finByDLTIsCero(onlyDLTContain);
+        processGetTopics(allMetrics, listTopicsDetail, response);
+        return response;
+    }
+
+    /**
+     * Reset all counters
+     */
+    public void resetAllMetrics() {
+        metricsRepository.deleteAll();
+        dltErrorsRepository.deleteAll();
+    }
+
+    /**
+     * Get all topics
+     */
+    private void processGetTopics(List<MicroserviceTopicMetricsEntity> allMetrics, List<TopicMetricsDTO> listTopicsDetail, ResponseTopicsDTO response) {
         // Group topics by topic
         Map<String, List<MicroserviceTopicMetricsEntity>> byTopic = allMetrics.stream()
                 .collect(Collectors.groupingBy(MicroserviceTopicMetricsEntity::getTopicName));
-
-        List<TopicMetricsDTO> result = new ArrayList<>();
 
         for (Map.Entry<String, List<MicroserviceTopicMetricsEntity>> entry : byTopic.entrySet()) {
             String topicName = entry.getKey();
@@ -242,18 +245,52 @@ public class MetricsQueryService {
                     .sorted()
                     .collect(Collectors.toList());
 
-            result.add(TopicMetricsDTO.builder()
+            // Get ALL errors for this topic (limit)
+            List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameOrderByOccurredAtDesc(topicName);
+            Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, true);
+
+            listTopicsDetail.add(TopicMetricsDTO.builder()
                     .topic(topicName)
-                    .received(totalReceived)
-                    .success(totalSuccess)
-                    .dlt(totalDlt)
-                    .pending(totalPending)
+                    .msgReceived(totalReceived)
+                    .msgSuccess(totalSuccess)
+                    .msgDLT(totalDlt)
+                    .msgPending(totalPending)
                     .successRate(successRate)
                     .microservices(microservices)
-                    .errorTypes(new LinkedHashMap<>()) // Empty errors in summary view
+                    .errorTypes(errorTypes)
                     .build());
         }
 
-        return result;
+        response.setTotal(listTopicsDetail.size());
+        response.setTopics(listTopicsDetail);
     }
+
+    /**
+     * Get error types for a topic
+     */
+    private Map<String, ErrorTypeDetailDTO> getStringErrorTypeDetailDTOMap(List<DltErrorEntity> errors, boolean hasLimit) {
+
+        Map<String, ErrorTypeDetailDTO> errorTypes = new LinkedHashMap<>();
+
+        for (DltErrorEntity error : errors) {
+            String errorType = error.getErrorType();
+            if (!errorTypes.containsKey(errorType)) {
+                errorTypes.put(errorType, ErrorTypeDetailDTO.builder()
+                        .count(0L)
+                        .messages(new ArrayList<>())
+                        .build());
+            }
+            ErrorTypeDetailDTO detail = errorTypes.get(errorType);
+
+            detail.setCount(detail.getCount() + 1);
+            if (hasLimit && detail.getMessages().size() < LIMIT_ERROR_MESSAGES_SHOW) {
+                detail.getMessages().add(error.getErrorMessage());
+            } else if (!hasLimit) {
+                detail.getMessages().add(error.getErrorMessage());
+            }
+
+        }
+        return errorTypes;
+    }
+
 }

@@ -6,10 +6,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import pe.ms4m.kafka.etl.metrics.dto.GlobalMetricsDTO;
 import pe.ms4m.kafka.etl.metrics.dto.MicroserviceDetailDTO;
+import pe.ms4m.kafka.etl.metrics.dto.ResponseTopicsDTO;
 import pe.ms4m.kafka.etl.metrics.dto.TopicMetricsDTO;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/metrics")
@@ -25,16 +28,6 @@ public class MetricsController {
      */
     @GetMapping("/global")
     public ResponseEntity<GlobalMetricsDTO> getGlobalMetrics() {
-        GlobalMetricsDTO metrics = metricsQueryService.getGlobalMetrics();
-        return ResponseEntity.ok(metrics);
-    }
-
-    /**
-     * List of microservices with summary (redirect to global that already includes the list)
-     * GET /metrics/microservices
-     */
-    @GetMapping("/microservices")
-    public ResponseEntity<GlobalMetricsDTO> getMicroservicesSummary() {
         GlobalMetricsDTO metrics = metricsQueryService.getGlobalMetrics();
         return ResponseEntity.ok(metrics);
     }
@@ -58,8 +51,11 @@ public class MetricsController {
      * GET /metrics/topics
      */
     @GetMapping("/topics")
-    public ResponseEntity<List<TopicMetricsDTO>> getAllTopics() {
-        List<TopicMetricsDTO> topics = metricsQueryService.getAllTopics();
+    public ResponseEntity<ResponseTopicsDTO> getAllTopicsContainDLT(@RequestParam(name = "with-dlt", required = false) Boolean withtDlt) {
+        ResponseTopicsDTO topics = Optional.ofNullable(withtDlt)
+                .map(metricsQueryService::getAllTopicsByContainDLT)
+                .orElseGet(metricsQueryService::getAllTopics);
+
         return ResponseEntity.ok(topics);
     }
 
@@ -75,5 +71,17 @@ public class MetricsController {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.ok(metrics);
+    }
+
+    @DeleteMapping("/reset")
+    public ResponseEntity<Map<String, String>> resetAllMetrics() {
+        metricsQueryService.resetAllMetrics();
+        Map<String, String> response = new HashMap<>();
+        response.put("status", "success");
+        response.put("message", "All metrics and DLT errors have been reset");
+        response.put("timestamp", String.valueOf(System.currentTimeMillis()));
+
+        log.warn("ALL METRICS HAVE BEEN RESET via API");
+        return ResponseEntity.ok(response);
     }
 }

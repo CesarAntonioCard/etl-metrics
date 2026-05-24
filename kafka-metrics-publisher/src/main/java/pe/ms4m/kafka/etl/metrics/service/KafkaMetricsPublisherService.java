@@ -17,7 +17,7 @@ public class KafkaMetricsPublisherService {
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Value("${spring.application.name:unknown}")
+    @Value("${spring.application.name:unknown}") // Get every ms
     private String microserviceName;
 
     // Constructor with non-transactional template

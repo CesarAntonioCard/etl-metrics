@@ -11,9 +11,11 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class MicroserviceSummaryDTO {
     private String ms;
-    private Long received;
-    private Long success;
-    private Long dlt;
-    private Long pending;
+    private Long topics;
+    private Long topicsDlt;
+    private Long msgReceived;
+    private Long msgSuccess;
+    private Long msgDLT;
+    private Long msgPending;
     private Double successRate;
 }
