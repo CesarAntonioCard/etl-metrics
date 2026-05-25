@@ -16,6 +16,8 @@ public class TopicDetailDTO {
     private Long msgSuccess;
     private Long msgDLT;
     private Long msgPending;
+    private Long msgDLQRemaining;
+    private Long msgReprocessedSuccessfully;
     private Double successRate;
     private Map<String, ErrorTypeDetailDTO> errorTypes;
 }

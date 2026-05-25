@@ -36,6 +36,10 @@ public class MicroserviceTopicMetricsEntity {
     @Builder.Default
     private Long dltCount = 0L;
 
+    @Column(name = "success_reprocess_count", nullable = false)
+    @Builder.Default
+    private Long successReprocessCount = 0L;
+
     @Column(name = "last_updated", nullable = false)
     @Builder.Default
     private LocalDateTime lastUpdated = LocalDateTime.now();

@@ -17,6 +17,8 @@ public class MicroserviceDetailDTO {
     private Long totalMsgSuccessfullyProcessed;
     private Long totalMsgPendingProcessing;
     private Long totalMsgDLQ;
+    private Long totalMsgDLQRemaining;
+    private Long totalMsgReprocessedSuccessfully;
     private Integer totalTopicsReceived;
     private Integer totalTopicsDLQ;
     private Double overallSuccessRate;

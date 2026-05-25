@@ -1,16 +1,16 @@
 package pe.ms4m.kafka.etl.metrics.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import pe.ms4m.kafka.etl.metrics.dto.ApiResponse;
+import pe.ms4m.kafka.etl.metrics.dto.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
-import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
 
 import java.nio.charset.StandardCharsets;
 
@@ -22,28 +22,71 @@ public class DltReprocessService {
     @Qualifier("byteArrayKafkaTemplate")
     private final KafkaTemplate<String, byte[]> kafkaTemplate;
 
-    private final ObjectMapper mapper = new ObjectMapper();
     private final DltErrorsRepository dltErrorsRepository;
-    private final MicroserviceTopicMetricsRepository metricsRepository;
 
-    public void reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
+    public ApiResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
 
-        // Get error
-        DltErrorEntity errorDltEntity = dltErrorsRepository.findById(errorDLTId).orElse(null);
+        try {
+            // Get entity error
+            DltErrorEntity errorDltEntity = dltErrorsRepository.findById(errorDLTId).orElse(null);
 
-        if (errorDltEntity == null) {
-            String errorMessage = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
-            throw new RuntimeException(errorMessage);
+            // Validate if conflicts exists and is not reprocessed
+            //validateReprocess(errorDltEntity);
+
+            if (errorDltEntity == null) {
+                String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
+                log.error(errorMsg);
+                return ApiResponse.error(errorMsg, "DLT_NOT_FOUND");
+            }
+
+            if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {
+                String errorMsg = String.format("Error DLT already successfully reprocessed with id: %s", errorDLTId);
+                log.warn(errorMsg);
+                return ApiResponse.error(errorMsg, "ALREADY_REPROCESSED");
+            }
+
+            if (errorDltEntity.getOriginalValue() == null || errorDltEntity.getOriginalValue().isEmpty()) {
+                String errorMsg = String.format("Error DLT has no original value to reprocess. id: %s", errorDLTId);
+                log.error(errorMsg);
+                return ApiResponse.error(errorMsg, "INVALID_DATA");
+            }
+
+            if (errorDltEntity.getOriginalTypeHeaderId() == null) {
+                String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
+                log.error(errorMsg);
+                return ApiResponse.error(errorMsg, "INVALID_DATA");
+            }
+
+            // Build record
+            ProducerRecord<String, byte[]> record = getStringProducerRecord(errorDltEntity);
+
+            // Increment reprocess count
+            dltErrorsRepository.incrementReprocessCount(errorDltEntity.getId());
+
+            // Update reprocess status
+            dltErrorsRepository.updateReprocessStatus(errorDltEntity.getId(), "IN_PROGRESS", false);
+
+            // Send reprocessed message
+            kafkaTemplate.send(record);
+
+            // Build response
+            ReprocessResult result = ReprocessResult.builder()
+                    .dltId(errorDltEntity.getId())
+                    .topic(errorDltEntity.getTopicName())
+                    .controlSenseId(errorDltEntity.getControlSenseId())
+                    .originalTypeHeaderId(errorDltEntity.getOriginalTypeHeaderId())
+                    .build();
+
+            return ApiResponse.success(result, "DLT error reprocessed successfully");
+
+        } catch (Exception e) {
+            String errorMsg = String.format("Error reprocessing DLT with id: %s", errorDLTId);
+            log.error(errorMsg, e);
+            return ApiResponse.error(errorMsg, "UNKNOWN_ERROR");
         }
+    }
 
-        if (errorDltEntity.getLastReprocessResult() != null && errorDltEntity.getLastReprocessResult().equals("SUCCESS")) {
-            String errorMessage = String.format("Error DLT already reprocessed, with id: {}", errorDLTId);
-            throw new RuntimeException(errorMessage);
-        }
-
-        // Increment reprocess count
-        dltErrorsRepository.incrementReprocessCount(errorDltEntity.getId());
-
+    private static ProducerRecord<String, byte[]> getStringProducerRecord(DltErrorEntity errorDltEntity) {
         byte[] valueBytes = errorDltEntity.getOriginalValue().getBytes(StandardCharsets.UTF_8);
 
         // Send reprocessed message
@@ -59,10 +102,36 @@ public class DltReprocessService {
         record.headers().add("__TypeId__", errorDltEntity.getOriginalTypeHeaderId().getBytes());
         record.headers().add("is-reprocess", "true".getBytes());
         record.headers().add("dlt-id", errorDltEntity.getId().toString().getBytes());
+        return record;
+    }
 
-        kafkaTemplate.send(record);
+    private ApiResponse validateReprocess(DltErrorEntity errorDltEntity) {
 
-        // Update reprocess status
-        dltErrorsRepository.updateReprocessStatus(errorDltEntity.getId(), "IN_PROGRESS", false);
+        Long errorDLTId = errorDltEntity.getId();
+
+        if (errorDltEntity == null) {
+            String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
+            log.error(errorMsg);
+            return ApiResponse.error(errorMsg, "DLT_NOT_FOUND");
+        }
+
+        if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {
+            String errorMsg = String.format("Error DLT already successfully reprocessed with id: %s", errorDLTId);
+            log.warn(errorMsg);
+            return ApiResponse.error(errorMsg, "ALREADY_REPROCESSED");
+        }
+
+        if (errorDltEntity.getOriginalValue() == null || errorDltEntity.getOriginalValue().isEmpty()) {
+            String errorMsg = String.format("Error DLT has no original value to reprocess. id: %s", errorDLTId);
+            log.error(errorMsg);
+            return ApiResponse.error(errorMsg, "INVALID_DATA");
+        }
+
+        if (errorDltEntity.getOriginalTypeHeaderId() == null) {
+            String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
+            log.error(errorMsg);
+            return ApiResponse.error(errorMsg, "INVALID_DATA");
+        }
+        return null;
     }
 }

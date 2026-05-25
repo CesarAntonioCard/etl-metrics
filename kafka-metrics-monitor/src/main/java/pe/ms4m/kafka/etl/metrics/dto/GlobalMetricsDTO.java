@@ -13,9 +13,11 @@ import java.util.List;
 public class GlobalMetricsDTO {
     private Long timestamp;
     private Long totalMsgReceived;
-    private Long totalMsgSuccessfullyProcessed;
+    private Long totalMsgSuccessfully;
     private Long totalMsgPendingProcessing;
     private Long totalMsgDLQ;
+    private Long totalMsgDLQRemaining;
+    private Long totalMsgReprocessedSuccessfully;
     private Integer totalMicroservices;
     private Integer totalTopicsReceived;
     private Integer totalTopicsDLQ;

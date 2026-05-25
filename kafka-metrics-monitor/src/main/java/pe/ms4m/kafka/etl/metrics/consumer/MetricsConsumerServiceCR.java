@@ -92,6 +92,7 @@ public class MetricsConsumerServiceCR {
                 originalTypeHeaderId =new String(typeHeaderId.value());
             }
 
+            // Increment counter success
             metricsRepository.incrementSuccess(microservice, topic, originalTypeHeaderId);
 
             // Verify if there is a dlt-id header
@@ -103,6 +104,9 @@ public class MetricsConsumerServiceCR {
 
                 // Update reprocess status
                 dltErrorsRepository.updateReprocessStatus(dltId, "SUCCESS", true);
+
+                // Increment success reprocess count
+                metricsRepository.incrementSuccessReprocessCount(topic);
             }
 
             ack.acknowledge();
@@ -137,9 +141,6 @@ public class MetricsConsumerServiceCR {
             // Get original type header id
             String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
 
-            // Increment counter DLT (original)
-            metricsRepository.incrementDlt(microservice, topic, originalTypeHeaderId);
-
             // Validate if there is a dlt-id header
             Long originalDltId = null;
             Integer reprocessCount = 0;
@@ -150,6 +151,10 @@ public class MetricsConsumerServiceCR {
 
                 // Update reprocess status
                 reprocessCount = dltErrorsRepository.findReprocessCountById(originalDltId).orElse(0);
+
+            } else {
+                // Increment counter DLT (original)
+                metricsRepository.incrementDlt(microservice, topic, originalTypeHeaderId);
             }
 
             String keyCSIDPrinted = printTextCSId ? "csid" : valueRowC4MIdentifier != null ? "csid2" : "null";
@@ -181,9 +186,17 @@ public class MetricsConsumerServiceCR {
                     .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
                     .build();
 
-            dltErrorsRepository.save(error);
+            DltErrorEntity errorDLTSaved = dltErrorsRepository.save(error);
+
+            // Update dltId in message only if is new record
+            if (originalDltId == null) {
+                String errorMessageUpdated =  String.format("[dtl-id: %s] %s", errorDLTSaved.getId(), errorDLTSaved.getErrorMessage());
+                errorDLTSaved.setErrorMessage(errorMessageUpdated);
+                dltErrorsRepository.save(errorDLTSaved);
+            }
 
             ack.acknowledge();
+
         } catch (Exception e) {
             log.error("Error processing DLT event: {}", e.getMessage(), e);
         }

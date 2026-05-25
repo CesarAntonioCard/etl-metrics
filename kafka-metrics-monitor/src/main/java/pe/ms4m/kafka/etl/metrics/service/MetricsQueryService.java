@@ -35,7 +35,9 @@ public class MetricsQueryService {
         long totalReceived = allMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getReceivedCount).sum();
         long totalSuccess = allMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessCount).sum();
         long totalDlt = allMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
-        long totalPending = totalReceived - totalSuccess - totalDlt;
+        long totalReprocessedSuccessfully = allMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessReprocessCount).sum();
+        long totalDLTRemaining = totalDlt - totalReprocessedSuccessfully;
+        long totalPending = totalReceived - (totalSuccess + totalDLTRemaining);
         double overallSuccessRate = totalReceived > 0 ? (totalSuccess * 100.0 / totalReceived) : 100.0;
 
         long totalTopicsReceived = allMetrics.stream()
@@ -52,7 +54,9 @@ public class MetricsQueryService {
             long msReceived = entry.getValue().stream().mapToLong(MicroserviceTopicMetricsEntity::getReceivedCount).sum();
             long msSuccess = entry.getValue().stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessCount).sum();
             long msDlt = entry.getValue().stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
-            long msPending = msReceived - msSuccess - msDlt;
+            long msReprocessedSuccessfully = entry.getValue().stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessReprocessCount).sum();
+            long msDLTRemaining = msDlt - msReprocessedSuccessfully;
+            long msPending = msReceived - (msSuccess + msDLTRemaining);
             double msSuccessRate = msReceived > 0 ? (msSuccess * 100.0 / msReceived) : 100.0;
             long msTopics = entry.getValue().size();
             long msTopicsDlt = entry.getValue().stream().filter(e -> e.getDltCount() > 0).count();
@@ -63,7 +67,9 @@ public class MetricsQueryService {
                     .topicsDlt(msTopicsDlt)
                     .msgReceived(msReceived)
                     .msgSuccess(msSuccess)
+                    .msgDLQRemaining(msDLTRemaining)
                     .msgDLT(msDlt)
+                    .msgReprocessedSuccessfully(msReprocessedSuccessfully)
                     .msgPending(msPending)
                     .successRate(msSuccessRate)
                     .build());
@@ -73,8 +79,10 @@ public class MetricsQueryService {
                 .timestamp(System.currentTimeMillis())
                 .totalMicroservices(byMicroservice.entrySet().size())
                 .totalMsgReceived(totalReceived)
-                .totalMsgSuccessfullyProcessed(totalSuccess)
+                .totalMsgSuccessfully(totalSuccess)
                 .totalMsgPendingProcessing(totalPending)
+                .totalMsgDLQRemaining(totalDLTRemaining)
+                .totalMsgReprocessedSuccessfully(totalReprocessedSuccessfully)
                 .totalMsgDLQ(totalDlt)
                 .totalTopicsReceived((int) totalTopicsReceived)
                 .totalTopicsDLQ((int) totalTopicsDLQ)
@@ -96,7 +104,9 @@ public class MetricsQueryService {
         long totalReceived = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getReceivedCount).sum();
         long totalSuccess = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessCount).sum();
         long totalDlt = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
-        long totalPending = totalReceived - totalSuccess - totalDlt;
+        long totalReprocessedSuccessfully = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessReprocessCount).sum();
+        long totalDLTRemaining = totalDlt - totalReprocessedSuccessfully;
+        long totalPending = totalReceived - (totalSuccess + totalDLTRemaining);
         double successRate = totalReceived > 0 ? (totalSuccess * 100.0 / totalReceived) : 100.0;
 
         long totalTopicsReceived = metrics.stream()
@@ -124,13 +134,17 @@ public class MetricsQueryService {
             long success = metric.getSuccessCount();
             long received = metric.getReceivedCount();
             long dlt = metric.getDltCount();
-            long pending = received - success - dlt;
+            long reprocessedSuccessfully = metric.getSuccessReprocessCount();
+            long dLTRemaining = dlt - reprocessedSuccessfully;
+            long pending = totalReceived - (totalSuccess + totalDLTRemaining);
             double topicSuccessRate = received > 0 ? (success * 100.0 / received) : 100.0;
 
             topicsDLQ.add(TopicDetailDTO.builder()
                     .topic(metric.getTopicName())
                     .msgReceived(received)
                     .msgSuccess(success)
+                    .msgDLQRemaining(dLTRemaining)
+                    .msgReprocessedSuccessfully(reprocessedSuccessfully)
                     .msgDLT(dlt)
                     .msgPending(pending)
                     .successRate(topicSuccessRate)
@@ -144,6 +158,8 @@ public class MetricsQueryService {
                 .totalMsgReceived(totalReceived)
                 .totalMsgSuccessfullyProcessed(totalSuccess)
                 .totalMsgPendingProcessing(totalPending)
+                .totalMsgDLQRemaining(totalDLTRemaining)
+                .totalMsgReprocessedSuccessfully(totalReprocessedSuccessfully)
                 .totalMsgDLQ(totalDlt)
                 .totalTopicsReceived((int) totalTopicsReceived)
                 .totalTopicsDLQ((int) totalTopicsDLQ)
@@ -165,7 +181,9 @@ public class MetricsQueryService {
         long totalReceived = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getReceivedCount).sum();
         long totalSuccess = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessCount).sum();
         long totalDlt = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
-        long totalPending = totalReceived - totalSuccess - totalDlt;
+        long totalReprocessedSuccessfully = metrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessReprocessCount).sum();
+        long totalDLTRemaining = totalDlt - totalReprocessedSuccessfully;
+        long totalPending = totalReceived - (totalSuccess + totalDLTRemaining);
         double successRate = totalReceived > 0 ? (totalSuccess * 100.0 / totalReceived) : 100.0;
 
         // Consumer list of microservices that consume this topic
@@ -183,6 +201,8 @@ public class MetricsQueryService {
                 .topic(topicName)
                 .msgReceived(totalReceived)
                 .msgSuccess(totalSuccess)
+                .msgDLQRemaining(totalDLTRemaining)
+                .msgReprocessedSuccessfully(totalReprocessedSuccessfully)
                 .msgDLT(totalDlt)
                 .msgPending(totalPending)
                 .successRate(successRate)
@@ -236,7 +256,9 @@ public class MetricsQueryService {
             long totalReceived = topicMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getReceivedCount).sum();
             long totalSuccess = topicMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessCount).sum();
             long totalDlt = topicMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getDltCount).sum();
-            long totalPending = totalReceived - totalSuccess - totalDlt;
+            long totalReprocessedSuccessfully = topicMetrics.stream().mapToLong(MicroserviceTopicMetricsEntity::getSuccessReprocessCount).sum();
+            long totalDLTRemaining = totalDlt - totalReprocessedSuccessfully;
+            long totalPending = totalReceived - (totalSuccess + totalDLTRemaining);
             double successRate = totalReceived > 0 ? (totalSuccess * 100.0 / totalReceived) : 100.0;
 
             List<String> microservices = topicMetrics.stream()
@@ -254,6 +276,8 @@ public class MetricsQueryService {
                     .msgReceived(totalReceived)
                     .msgSuccess(totalSuccess)
                     .msgDLT(totalDlt)
+                    .msgDLQRemaining(totalDLTRemaining)
+                    .msgReprocessedSuccessfully(totalReprocessedSuccessfully)
                     .msgPending(totalPending)
                     .successRate(successRate)
                     .microservices(microservices)

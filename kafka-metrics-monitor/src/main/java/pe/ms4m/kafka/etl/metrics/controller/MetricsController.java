@@ -3,12 +3,10 @@ package pe.ms4m.kafka.etl.metrics.controller;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import pe.ms4m.kafka.etl.metrics.dto.GlobalMetricsDTO;
-import pe.ms4m.kafka.etl.metrics.dto.MicroserviceDetailDTO;
-import pe.ms4m.kafka.etl.metrics.dto.ResponseTopicsDTO;
-import pe.ms4m.kafka.etl.metrics.dto.TopicMetricsDTO;
+import pe.ms4m.kafka.etl.metrics.dto.*;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
@@ -77,28 +75,31 @@ public class MetricsController {
     }
 
     @DeleteMapping("/reset")
-    public ResponseEntity<Map<String, String>> resetAllMetrics() {
+    public ResponseEntity<ApiResponse<Void>> resetAllMetrics() {
         metricsQueryService.resetAllMetrics();
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "success");
-        response.put("message", "All metrics and DLT errors have been reset");
-        response.put("timestamp", String.valueOf(System.currentTimeMillis()));
-
+        ApiResponse<Void> response = ApiResponse.success(null, "All metrics and DLT errors have been reset");
         log.warn("ALL METRICS HAVE BEEN RESET via API");
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/dlt/reprocess/{id}")
-    public ResponseEntity<Map<String, Object>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
+    public ResponseEntity<ApiResponse<ReprocessResult>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
 
-        dltReprocessService.reprocess(id);
+        ApiResponse<ReprocessResult> response = dltReprocessService.reprocess(id);
 
-        Map<String, Object> response = new HashMap<>();
-        response.put("status", "success");
-        response.put("message", "DLT error has been reprocessed");
-        response.put("timestamp", String.valueOf(System.currentTimeMillis()));
+        if (response.isSuccess()) {
+            log.warn("DLT ERROR REPROCESSED via API - id: {}", id);
+            return ResponseEntity.ok(response);
+        }
 
-        log.warn("DLT ERROR REPROCESSED via API");
-        return ResponseEntity.ok(response);
+        // Map errorCode to HTTP status
+        HttpStatus status = switch (response.getErrorCode()) {
+            case "DLT_NOT_FOUND" -> HttpStatus.NOT_FOUND;
+            case "ALREADY_REPROCESSED" -> HttpStatus.CONFLICT;
+            case "INVALID_DATA" -> HttpStatus.BAD_REQUEST;
+            default -> HttpStatus.INTERNAL_SERVER_ERROR;
+        };
+
+        return ResponseEntity.status(status).body(response);
     }
 }
