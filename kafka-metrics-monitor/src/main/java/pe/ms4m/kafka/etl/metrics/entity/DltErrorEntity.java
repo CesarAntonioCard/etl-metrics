@@ -42,4 +42,22 @@ public class DltErrorEntity {
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    @Column(name = "original_value", length = 1000)
+    private String originalValue;
+
+    @Column(name = "reprocess_count", nullable = false)
+    private Integer reprocessCount;
+
+    @Column(name = "last_reprocessed_at")
+    private LocalDateTime lastReprocessedAt;
+
+    @Column(name = "last_reprocess_result", length = 20)
+    private String lastReprocessResult;
+
+    @Column(name = "reprocessed_successfully", nullable = false)
+    private Boolean reprocessedSuccessfully;
+
+    @Column(name = "original_type_header_id", length = 100)
+    private String originalTypeHeaderId;
 }

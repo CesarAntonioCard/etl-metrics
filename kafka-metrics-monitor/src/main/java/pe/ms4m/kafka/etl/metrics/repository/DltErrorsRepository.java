@@ -1,26 +1,36 @@
 package pe.ms4m.kafka.etl.metrics.repository;
 
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long> {
-
-    List<DltErrorEntity> findByMicroserviceNameOrderByOccurredAtDesc(String microserviceName, Pageable pageable);
 
     List<DltErrorEntity> findByTopicNameOrderByOccurredAtDesc(String topicName);
 
     List<DltErrorEntity> findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(String microserviceName, String topicName);
 
-    @Query("SELECT d FROM DltErrorEntity d WHERE d.microserviceName = :microserviceName ORDER BY d.occurredAt DESC")
-    List<DltErrorEntity> findRecentByMicroservice(@Param("microserviceName") String microserviceName, Pageable pageable);
+    @Modifying
+    @Transactional
+    @Query("UPDATE DltErrorEntity d SET d.reprocessedSuccessfully = :reprocessedSuccessfully, " +
+            "d.lastReprocessResult = :result, " +
+            "d.lastReprocessedAt = CURRENT_TIMESTAMP " +
+            "WHERE d.id = :dltId")
+    void updateReprocessStatus(@Param("dltId") Long dltId, @Param("result") String result, @Param("reprocessedSuccessfully") boolean reprocessedSuccessfully);
 
-    @Query("SELECT d FROM DltErrorEntity d WHERE d.topicName = :topicName ORDER BY d.occurredAt DESC")
-    List<DltErrorEntity> findRecentByTopic(@Param("topicName") String topicName, Pageable pageable);
+    @Modifying
+    @Transactional
+    @Query("UPDATE DltErrorEntity d SET d.reprocessCount = d.reprocessCount + 1 WHERE d.id = :id")
+    void incrementReprocessCount(@Param("id") Long id);
+
+    @Query("SELECT d.reprocessCount FROM DltErrorEntity d WHERE d.id = :originalDltId")
+    Optional<Integer> findReprocessCountById(@Param("originalDltId") Long originalDltId);
 }

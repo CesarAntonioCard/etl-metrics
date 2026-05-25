@@ -1,5 +1,6 @@
 package pe.ms4m.kafka.etl.metrics.controller;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -8,6 +9,7 @@ import pe.ms4m.kafka.etl.metrics.dto.GlobalMetricsDTO;
 import pe.ms4m.kafka.etl.metrics.dto.MicroserviceDetailDTO;
 import pe.ms4m.kafka.etl.metrics.dto.ResponseTopicsDTO;
 import pe.ms4m.kafka.etl.metrics.dto.TopicMetricsDTO;
+import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
 import java.util.HashMap;
@@ -21,6 +23,7 @@ import java.util.Optional;
 public class MetricsController {
 
     private final MetricsQueryService metricsQueryService;
+    private final DltReprocessService dltReprocessService;
 
     /**
      * Global metrics view: summary of all microservices
@@ -82,6 +85,20 @@ public class MetricsController {
         response.put("timestamp", String.valueOf(System.currentTimeMillis()));
 
         log.warn("ALL METRICS HAVE BEEN RESET via API");
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/dlt/reprocess/{id}")
+    public ResponseEntity<Map<String, Object>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
+
+        dltReprocessService.reprocess(id);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("status", "success");
+        response.put("message", "DLT error has been reprocessed");
+        response.put("timestamp", String.valueOf(System.currentTimeMillis()));
+
+        log.warn("DLT ERROR REPROCESSED via API");
         return ResponseEntity.ok(response);
     }
 }

@@ -2,6 +2,7 @@ package pe.ms4m.kafka.etl.metrics.aspect;
 
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
@@ -28,12 +29,37 @@ public class KafkaMetricsAspect {
 
     @Around("execution(* *..GenericEtlKafkaListener.onMessage(..))")
     public Object countReceived(ProceedingJoinPoint joinPoint) throws Throwable {
-        Object[] args = joinPoint.getArgs();
-        String topic = extractTopic(args);
 
-        if (topic != null) {
-            publisherService.publishReceived(topic);
+        Object[] args = joinPoint.getArgs();
+
+        String topic = extractTopic(args);
+        Long dltId = null;
+        boolean isReprocess = false;
+        String typeIdHeaderSend = null;
+
+        // Extract record
+        ConsumerRecord<String, Object> record = (ConsumerRecord<String, Object>) args[0];
+
+        // Log todos los headers disponibles
+        log.debug("All headers in record:");
+        for (Header header : record.headers()) {
+            log.debug("  Header key: {}, value: {}",
+                    header.key(),
+                    header.value() != null ? new String(header.value()) : "null");
+        }
+
+        // Extract headers
+        typeIdHeaderSend = getTypeIdHeader(record);
+        isReprocess = isReprocess(record);
+        dltId = isReprocess ? extractDltId(record) : null;
+
+        if (topic != null && !isReprocess) {
+            publisherService.publishReceived(topic, typeIdHeaderSend);
             log.debug("[ASPECT LIB] RECEIVED event delegated to service for topic: {}", topic);
+        } else if (topic != null && isReprocess) {
+            log.debug("[ASPECT LIB REPROCESS] RECEIVED event delegated to service for Headers: topic={}, isReprocess={}, dltId={}", topic, isReprocess, dltId);
+        } else {
+            log.debug("[ERROR ASPECT LIB REPROCESS] RECEIVED with topic NULL");
         }
 
         return joinPoint.proceed();
@@ -46,11 +72,22 @@ public class KafkaMetricsAspect {
     public Object countSuccess(ProceedingJoinPoint joinPoint) throws Throwable {
         Object[] args = joinPoint.getArgs();
         String topic = extractTopic(args);
+        Long dltId = null;
+        boolean isReprocess = false;
+        String typeIdHeaderSend = null;
         Long processingTimeMs = extractProcessingTimeMs(args);
 
+        // Extract record
+        ConsumerRecord<String, Object> record = (ConsumerRecord<String, Object>) args[0];
+
+        // Extract headers
+        typeIdHeaderSend = getTypeIdHeader(record);
+        isReprocess = isReprocess(record);
+        dltId = isReprocess ? extractDltId(record) : null;
+
         if (topic != null) {
-            publisherService.publishSuccess(topic, processingTimeMs != null ? processingTimeMs : 0L);
-            log.debug("[ASPECT LIB] SUCCESS event published for topic: {}", topic);
+            publisherService.publishSuccess(topic, dltId, typeIdHeaderSend, processingTimeMs != null ? processingTimeMs : 0L);
+            log.debug("[ASPECT LIB] SUCCESS event delegated to service for topic: {}", topic);
         }
 
         return joinPoint.proceed();
@@ -68,13 +105,26 @@ public class KafkaMetricsAspect {
         ControlSenseIdInfo info = extractControlSenseId(args);
         String valueRowC4MId = info.valueC4MRowId();
         boolean printTextCSId = info.printTextRowId();
+        Long dltId = null;
+
+        // Extract record
+        ConsumerRecord<String, Object> record = (ConsumerRecord<String, Object>) args[0];
+
+        // Extract original value
+        Object originalValue = record.value();
+
+        // Extract dltId headers
+        Header dltIdHeader = record.headers().lastHeader("dlt-id");
+        if (dltIdHeader != null) {
+            dltId = Long.valueOf(new String(dltIdHeader.value()));
+        }
 
         if (topic != null && error != null) {
             String errorType = categorizeError(error);
             String errorMessage = error.getCause() != null ? error.getCause().getMessage() : error.getMessage();
             int retryAttempts = attempts != null ? attempts : 0;
 
-            publisherService.publishDLT(topic, retryAttempts, errorType, errorMessage, valueRowC4MId, printTextCSId);
+            publisherService.publishDLT(topic, retryAttempts, errorType, errorMessage, valueRowC4MId, printTextCSId, originalValue, dltId);
             log.warn("[ASPECT LIB] DLT event published for topic: {}, errorType: {}", topic, errorType);
         }
 
@@ -90,21 +140,40 @@ public class KafkaMetricsAspect {
             topic = (String) args[1];
         }
 
-        if (args.length >= 1 && args[0] instanceof String) {
-            topic = (String) args[0];
-        }
+//        if (args.length >= 1 && args[0] instanceof String) {
+//            topic = (String) args[0];
+//        }
 
-        if (topic == null && args.length >= 1 && args[0] instanceof ConsumerRecord) {
-            @SuppressWarnings("unchecked")
-            ConsumerRecord<String, Object> record = (ConsumerRecord<String, Object>) args[0];
-            topic = record.topic();
-        }
+//        if (topic == null && args.length >= 1 && args[0] instanceof ConsumerRecord) {
+//            @SuppressWarnings("unchecked")
+//            ConsumerRecord<String, Object> record = (ConsumerRecord<String, Object>) args[0];
+//            topic = record.topic();
+//        }
 
         return topic;
     }
 
+    private Long extractDltId(ConsumerRecord<String, Object> record) {
+        Long dltId = null;
+        Header dltIdHeader = record.headers().lastHeader("dlt-id");
+        if (dltIdHeader != null) {
+            dltId = Long.valueOf(new String(dltIdHeader.value()));
+        }
+        return dltId;
+    }
+
+    private static boolean isReprocess(ConsumerRecord<String, Object> record) {
+        Header isReprocessHeader = record.headers().lastHeader("is-reprocess");
+        return isReprocessHeader != null && "true".equals(new String(isReprocessHeader.value()));
+    }
+
+    private String getTypeIdHeader(ConsumerRecord<String, Object> record) {
+        Header typeIdHeaderReceived = record.headers().lastHeader("__TypeId__");
+        return typeIdHeaderReceived != null ? new String(typeIdHeaderReceived.value()) : null;
+    }
+
     private Long extractProcessingTimeMs(Object[] args) {
-        // ProcessingTimeMs dont have to be passed as argument
+        // ProcessingTimeMs don't have to be passed as argument
         // Can be calculated from timestamps
         return System.currentTimeMillis();
     }
@@ -147,7 +216,7 @@ public class KafkaMetricsAspect {
                     }
                 }
             }
-            // Si el value tiene getter (objeto Java)
+            // If the value has a getter (Java object)
             else {
                 try {
                     Method method = value.getClass().getMethod("getControlSenseId");

@@ -20,9 +20,9 @@ public class KafkaMetricsPublisherAutoConfiguration {
         return new KafkaMetricsPublisherService(kafkaTemplate);
     }
 
-    @Bean
-    @ConditionalOnMissingBean
-    public KafkaMetricsAspect kafkaMetricsAspect(KafkaMetricsPublisherService publisherService) {
-        return new KafkaMetricsAspect(publisherService);
-    }
+//    @Bean
+//    @ConditionalOnMissingBean
+//    public KafkaMetricsAspect kafkaMetricsAspect(KafkaMetricsPublisherService publisherService) {
+//        return new KafkaMetricsAspect(publisherService);
+//    }
 }

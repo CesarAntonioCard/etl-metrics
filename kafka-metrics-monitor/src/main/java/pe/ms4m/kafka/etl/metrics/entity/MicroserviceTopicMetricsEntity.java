@@ -39,4 +39,7 @@ public class MicroserviceTopicMetricsEntity {
     @Column(name = "last_updated", nullable = false)
     @Builder.Default
     private LocalDateTime lastUpdated = LocalDateTime.now();
+
+    @Column(name = "original_type_header_id", length = 100)
+    private String originalTypeHeaderId;
 }
