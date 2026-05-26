@@ -126,7 +126,7 @@ public class MetricsQueryService {
 
             // Get errors for this topic (with limit of 3 msgs per type)
             List<DltErrorEntity> errors = dltErrorsRepository
-                    .findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(
+                    .findByMicroserviceNameAndTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(
                             microserviceName, metric.getTopicName());
 
             Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, true);
@@ -136,7 +136,7 @@ public class MetricsQueryService {
             long dlt = metric.getDltCount();
             long reprocessedSuccessfully = metric.getSuccessReprocessCount();
             long dLTRemaining = dlt - reprocessedSuccessfully;
-            long pending = totalReceived - (totalSuccess + totalDLTRemaining);
+            long pending = received - (success + dLTRemaining);
             double topicSuccessRate = received > 0 ? (success * 100.0 / received) : 100.0;
 
             topicsDLQ.add(TopicDetailDTO.builder()
@@ -194,7 +194,7 @@ public class MetricsQueryService {
                 .collect(Collectors.toList());
 
         // Get ALL errors for this topic (no limit)
-        List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameOrderByOccurredAtDesc(topicName);
+        List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(topicName);
         Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, false);
 
         return TopicMetricsDTO.builder()
@@ -268,7 +268,7 @@ public class MetricsQueryService {
                     .collect(Collectors.toList());
 
             // Get ALL errors for this topic (limit)
-            List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameOrderByOccurredAtDesc(topicName);
+            List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(topicName);
             Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, true);
 
             listTopicsDetail.add(TopicMetricsDTO.builder()

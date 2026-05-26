@@ -127,6 +127,7 @@ public class MetricsConsumerServiceCR {
             String topic = node.get("topic").asText();
             String errorType = node.get("errorType").asText();
             String errorMessage = node.get("errorMessage").asText();
+            errorType = errorType != null && errorType.length() > 700 ? errorType.substring(0, 699) : errorType;
             boolean printTextCSId = node.get("printTextCSId").asBoolean();
             String valueRowC4MIdentifier = node.has("controlSenseId") ? node.get("controlSenseId").asText() : null;
             Long timestamp = node.get("timestamp").asLong();
@@ -189,11 +190,9 @@ public class MetricsConsumerServiceCR {
             DltErrorEntity errorDLTSaved = dltErrorsRepository.save(error);
 
             // Update dltId in message only if is new record
-            if (originalDltId == null) {
-                String errorMessageUpdated =  String.format("[dtl-id: %s] %s", errorDLTSaved.getId(), errorDLTSaved.getErrorMessage());
-                errorDLTSaved.setErrorMessage(errorMessageUpdated);
-                dltErrorsRepository.save(errorDLTSaved);
-            }
+            String errorMessageUpdated =  String.format("[dtl-id: %s] %s", errorDLTSaved.getId(), errorDLTSaved.getErrorMessage());
+            errorDLTSaved.setErrorMessage(errorMessageUpdated);
+            dltErrorsRepository.save(errorDLTSaved);
 
             ack.acknowledge();
 

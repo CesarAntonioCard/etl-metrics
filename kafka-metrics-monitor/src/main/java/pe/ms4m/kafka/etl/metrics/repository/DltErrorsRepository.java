@@ -14,9 +14,9 @@ import java.util.Optional;
 @Repository
 public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long> {
 
-    List<DltErrorEntity> findByTopicNameOrderByOccurredAtDesc(String topicName);
+    List<DltErrorEntity> findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(String topicName);
 
-    List<DltErrorEntity> findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(String microserviceName, String topicName);
+    List<DltErrorEntity> findByMicroserviceNameAndTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(String microserviceName, String topicName);
 
     @Modifying
     @Transactional
