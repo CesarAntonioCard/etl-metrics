@@ -7,7 +7,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
-import pe.ms4m.kafka.etl.metrics.dto.ApiResponse;
+import pe.ms4m.kafka.etl.metrics.dto.ApiDtoResponse;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessError;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
@@ -30,7 +30,7 @@ public class DltReprocessService {
 
     private final DltErrorsRepository dltErrorsRepository;
 
-    public ApiResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
 
         try {
             // Get entity error
@@ -42,25 +42,25 @@ public class DltReprocessService {
             if (errorDltEntity == null) {
                 String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
                 log.error(errorMsg);
-                return ApiResponse.error(errorMsg, "DLT_NOT_FOUND");
+                return ApiDtoResponse.error(errorMsg, "DLT_NOT_FOUND");
             }
 
             if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {
                 String errorMsg = String.format("Error DLT already successfully reprocessed with id: %s", errorDLTId);
                 log.warn(errorMsg);
-                return ApiResponse.error(errorMsg, "ALREADY_REPROCESSED");
+                return ApiDtoResponse.error(errorMsg, "ALREADY_REPROCESSED");
             }
 
             if (errorDltEntity.getOriginalValue() == null || errorDltEntity.getOriginalValue().isEmpty()) {
                 String errorMsg = String.format("Error DLT has no original value to reprocess. id: %s", errorDLTId);
                 log.error(errorMsg);
-                return ApiResponse.error(errorMsg, "INVALID_DATA");
+                return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
             }
 
             if (errorDltEntity.getOriginalTypeHeaderId() == null) {
                 String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
                 log.error(errorMsg);
-                return ApiResponse.error(errorMsg, "INVALID_DATA");
+                return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
             }
 
             // Build record
@@ -83,12 +83,12 @@ public class DltReprocessService {
                     .originalTypeHeaderId(errorDltEntity.getOriginalTypeHeaderId())
                     .build();
 
-            return ApiResponse.success(result, "DLT error reprocessed successfully");
+            return ApiDtoResponse.success(result, "DLT error reprocessed successfully");
 
         } catch (Exception e) {
             String errorMsg = String.format("Error reprocessing DLT with id: %s", errorDLTId);
             log.error(errorMsg, e);
-            return ApiResponse.error(errorMsg, "UNKNOWN_ERROR");
+            return ApiDtoResponse.error(errorMsg, "UNKNOWN_ERROR");
         }
     }
 
@@ -111,52 +111,52 @@ public class DltReprocessService {
         return record;
     }
 
-    private ApiResponse validateReprocess(DltErrorEntity errorDltEntity) {
+    private ApiDtoResponse validateReprocess(DltErrorEntity errorDltEntity) {
 
         Long errorDLTId = errorDltEntity.getId();
 
         if (errorDltEntity == null) {
             String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
             log.error(errorMsg);
-            return ApiResponse.error(errorMsg, "DLT_NOT_FOUND");
+            return ApiDtoResponse.error(errorMsg, "DLT_NOT_FOUND");
         }
 
         if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {
             String errorMsg = String.format("Error DLT already successfully reprocessed with id: %s", errorDLTId);
             log.warn(errorMsg);
-            return ApiResponse.error(errorMsg, "ALREADY_REPROCESSED");
+            return ApiDtoResponse.error(errorMsg, "ALREADY_REPROCESSED");
         }
 
         if (errorDltEntity.getOriginalValue() == null || errorDltEntity.getOriginalValue().isEmpty()) {
             String errorMsg = String.format("Error DLT has no original value to reprocess. id: %s", errorDLTId);
             log.error(errorMsg);
-            return ApiResponse.error(errorMsg, "INVALID_DATA");
+            return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
         }
 
         if (errorDltEntity.getOriginalTypeHeaderId() == null) {
             String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
             log.error(errorMsg);
-            return ApiResponse.error(errorMsg, "INVALID_DATA");
+            return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
         }
         return null;
     }
 
 
-    public ApiResponse<BatchReprocessResult> reprocessDynamic(ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
+    public ApiDtoResponse<BatchReprocessResult> reprocessDynamic(ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
 
         List<Long> ids = new ArrayList<>();
 
         switch (request.getType().toUpperCase()) {
             case "IDS":
                 if (request.getIds() == null || request.getIds().isEmpty()) {
-                    return ApiResponse.error("IDS list cannot be empty", "INVALID_REQUEST");
+                    return ApiDtoResponse.error("IDS list cannot be empty", "INVALID_REQUEST");
                 }
                 ids = request.getIds();
                 break;
 
             case "TOPIC":
                 if (request.getName() == null || request.getName().isEmpty()) {
-                    return ApiResponse.error("Topic name cannot be empty", "INVALID_REQUEST");
+                    return ApiDtoResponse.error("Topic name cannot be empty", "INVALID_REQUEST");
                 }
                 List<DltErrorEntity> topicErrors = dltErrorsRepository
                         .findByTopicNameAndReprocessedSuccessfullyFalse(request.getName());
@@ -165,7 +165,7 @@ public class DltReprocessService {
 
             case "MICROSERVICE":
                 if (request.getName() == null || request.getName().isEmpty()) {
-                    return ApiResponse.error("Microservice name cannot be empty", "INVALID_REQUEST");
+                    return ApiDtoResponse.error("Microservice name cannot be empty", "INVALID_REQUEST");
                 }
                 List<DltErrorEntity> msErrors = dltErrorsRepository
                         .findByMicroserviceNameAndReprocessedSuccessfullyFalse(request.getName());
@@ -178,12 +178,12 @@ public class DltReprocessService {
                 break;
 
             default:
-                return ApiResponse.error("Invalid reprocess type: " + request.getType(),
+                return ApiDtoResponse.error("Invalid reprocess type: " + request.getType(),
                         "INVALID_REQUEST");
         }
 
         if (ids.isEmpty()) {
-            return ApiResponse.success(BatchReprocessResult.builder()
+            return ApiDtoResponse.success(BatchReprocessResult.builder()
                     .total(0)
                     .successCount(0)
                     .failedCount(0)
@@ -195,13 +195,13 @@ public class DltReprocessService {
         return reprocessBatch(ids);
     }
 
-    public ApiResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
+    public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
 
         List<ReprocessResult> successes = new ArrayList<>();
         List<ReprocessError> errors = new ArrayList<>();
 
         for (Long id : ids) {
-            ApiResponse<ReprocessResult> response = reprocess(id);
+            ApiDtoResponse<ReprocessResult> response = reprocess(id);
 
             if (response.isSuccess()) {
                 successes.add(response.getData());
@@ -223,10 +223,10 @@ public class DltReprocessService {
                 .build();
 
         if (errors.isEmpty()) {
-            return ApiResponse.success(result, "All messages reprocessed successfully");
+            return ApiDtoResponse.success(result, "All messages reprocessed successfully");
         } else if (successes.isEmpty()) {
 
-            return ApiResponse.<BatchReprocessResult>builder()
+            return ApiDtoResponse.<BatchReprocessResult>builder()
                     .success(false)
                     .message("All messages failed to reprocess")
                     .errorCode("BATCH_ALL_FAILED")
@@ -234,7 +234,7 @@ public class DltReprocessService {
                     .timestamp(System.currentTimeMillis())
                     .build();
         } else {
-            return ApiResponse.success(result, String.format("Partial success: %d success, %d failed",
+            return ApiDtoResponse.success(result, String.format("Partial success: %d success, %d failed",
                     successes.size(), errors.size()));
         }
     }

@@ -57,8 +57,22 @@ spring:
 #      shutdown-timeout: 10000
 #      auth-exception-retry-interval: 10s
 
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui
+    operationsSorter: method
+    tagsSorter: alpha
+    tryItOutEnabled: true
+    filter: true
+
 logging:
   level:
+    org.springdoc: DEBUG
     pe.ms4m: DEBUG
     org.apache.kafka: WARN
     org.springframework.kafka: WARN

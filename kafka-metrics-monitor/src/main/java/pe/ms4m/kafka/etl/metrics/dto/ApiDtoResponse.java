@@ -9,7 +9,7 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ApiResponse<T> {
+public class ApiDtoResponse<T> {
 
     private boolean success;
     private String message;
@@ -18,8 +18,8 @@ public class ApiResponse<T> {
     private Long timestamp;
 
     // Factory methods to build successful responses
-    public static <T> ApiResponse<T> success(T data, String message) {
-        return ApiResponse.<T>builder()
+    public static <T> ApiDtoResponse<T> success(T data, String message) {
+        return ApiDtoResponse.<T>builder()
                 .success(true)
                 .message(message)
                 .data(data)
@@ -27,13 +27,13 @@ public class ApiResponse<T> {
                 .build();
     }
 
-    public static <T> ApiResponse<T> success(T data) {
+    public static <T> ApiDtoResponse<T> success(T data) {
         return success(data, "Operation completed successfully");
     }
 
     // Factory methods to build error responses
-    public static <T> ApiResponse<T> error(String message, String errorCode) {
-        return ApiResponse.<T>builder()
+    public static <T> ApiDtoResponse<T> error(String message, String errorCode) {
+        return ApiDtoResponse.<T>builder()
                 .success(false)
                 .message(message)
                 .errorCode(errorCode)
@@ -41,7 +41,7 @@ public class ApiResponse<T> {
                 .build();
     }
 
-    public static <T> ApiResponse<T> error(String message) {
+    public static <T> ApiDtoResponse<T> error(String message) {
         return error(message, "UNKNOWN_ERROR");
     }
 }

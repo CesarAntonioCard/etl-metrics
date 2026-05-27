@@ -1,6 +1,12 @@
 package pe.ms4m.kafka.etl.metrics.controller;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -11,7 +17,6 @@ import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
-import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
@@ -21,6 +26,7 @@ import java.util.Optional;
 @RestController
 @RequestMapping("/metrics")
 @RequiredArgsConstructor
+@Tag(name = "Metrics", description = "Endpoints for querying Kafka metrics")
 @Slf4j
 public class MetricsController {
 
@@ -31,6 +37,13 @@ public class MetricsController {
      * Global metrics view: summary of all microservices
      * GET /metrics/global
      */
+    @Operation(summary = "Get global metrics",
+            description = "Returns summary of all microservices and topics")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = GlobalMetricsDTO.class))),
+            @ApiResponse(responseCode = "500", description = "Internal error")
+    })
     @GetMapping("/global")
     public ResponseEntity<GlobalMetricsDTO> getGlobalMetrics() {
         GlobalMetricsDTO metrics = metricsQueryService.getGlobalMetrics();
@@ -41,6 +54,13 @@ public class MetricsController {
      * Detail of a specific microservice
      * GET /metrics/microservices/{microservice}
      */
+    @Operation(summary = "Get microservice detail",
+            description = "Returns detailed metrics for a specific microservice")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = MicroserviceDetailDTO.class))),
+            @ApiResponse(responseCode = "404", description = "Microservice not found")
+    })
     @GetMapping("/microservices/{microservice}")
     public ResponseEntity<MicroserviceDetailDTO> getMicroserviceDetail(
             @PathVariable("microservice") String microserviceName) {
@@ -55,6 +75,13 @@ public class MetricsController {
      * List of all topics (summary global)
      * GET /metrics/topics
      */
+    @Operation(summary = "Get all topics",
+            description = "Returns summary of all topics")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = ResponseTopicsDTO.class))),
+            @ApiResponse(responseCode = "500", description = "Internal error")
+    })
     @GetMapping("/topics")
     public ResponseEntity<ResponseTopicsDTO> getAllTopicsContainDLT(@RequestParam(name = "with-dlt", required = false) Boolean withtDlt) {
         ResponseTopicsDTO topics = Optional.ofNullable(withtDlt)
@@ -68,6 +95,13 @@ public class MetricsController {
      * Detail of a specific topic (all messages of error)
      * GET /metrics/topics/{topic}
      */
+    @Operation(summary = "Get topic metrics",
+            description = "Returns detailed metrics for a specific topic")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = TopicMetricsDTO.class))),
+            @ApiResponse(responseCode = "404", description = "Topic not found")
+    })
     @GetMapping("/topics/{topic}")
     public ResponseEntity<TopicMetricsDTO> getTopicMetrics(
             @PathVariable("topic") String topicName) {
@@ -78,10 +112,17 @@ public class MetricsController {
         return ResponseEntity.ok(metrics);
     }
 
+    @Operation(summary = "Reset all metrics",
+            description = "Reset all metrics and DLT errors")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = ApiDtoResponse.class))),
+            @ApiResponse(responseCode = "500", description = "Internal error")
+    })
     @DeleteMapping("/reset")
-    public ResponseEntity<ApiResponse<Void>> getStatusDLTMessages() {
+    public ResponseEntity<ApiDtoResponse<Void>> getStatusDLTMessages() {
         metricsQueryService.resetAllMetrics();
-        ApiResponse<Void> response = ApiResponse.success(null, "All metrics and DLT errors have been reset");
+        ApiDtoResponse<Void> response = ApiDtoResponse.success(null, "All metrics and DLT errors have been reset");
         log.warn("ALL METRICS HAVE BEEN RESET via API");
         return ResponseEntity.ok(response);
     }
@@ -91,13 +132,20 @@ public class MetricsController {
      * POST /metrics/dlt/status/batch?onlySuccess=true
      * POST /metrics/dlt/status/batch?onlySuccess=false
      */
+    @Operation(summary = "Get DLT reprocess status",
+            description = "Returns reprocess status for multiple DLT errors by IDs with summary and filter")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = DltStatusBatchResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid request")
+    })
     @PostMapping("/dlt/status/batch")
-    public ResponseEntity<ApiResponse<DltStatusBatchResponse>> getDltStatusBatch(
+    public ResponseEntity<ApiDtoResponse<DltStatusBatchResponse>> getDltStatusBatch(
             @RequestBody List<Long> ids,
             @RequestParam(required = false) Boolean onlySuccess) {
 
         if (ids == null || ids.isEmpty()) {
-            ApiResponse<DltStatusBatchResponse> response = ApiResponse.error(
+            ApiDtoResponse<DltStatusBatchResponse> response = ApiDtoResponse.error(
                     "List of IDs cannot be empty",
                     "EMPTY_REQUEST"
             );
@@ -107,19 +155,27 @@ public class MetricsController {
         DltStatusBatchResponse result = metricsQueryService.getDltStatusBatch(ids, onlySuccess);
 
         if (result.getTotal() == 0) {
-            return ResponseEntity.ok(ApiResponse.success(
+            return ResponseEntity.ok(ApiDtoResponse.success(
                     result,
                     "No DLT errors found for the provided IDs"
             ));
         }
 
-        return ResponseEntity.ok(ApiResponse.success(result));
+        return ResponseEntity.ok(ApiDtoResponse.success(result));
     }
 
+    @Operation(summary = "Reprocess DLT error",
+            description = "Reprocess a specific DLT error by ID")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = ReprocessResult.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid request"),
+            @ApiResponse(responseCode = "404", description = "DLT not found")
+    })
     @PostMapping("/dlt/reprocess/{id}")
-    public ResponseEntity<ApiResponse<ReprocessResult>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
+    public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
 
-        ApiResponse<ReprocessResult> response = dltReprocessService.reprocess(id);
+        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id);
 
         if (response.isSuccess()) {
             log.warn("DLT ERROR REPROCESSED via API - id: {}", id);
@@ -141,8 +197,15 @@ public class MetricsController {
      * Reprocess multiple DLT errors by IDs
      * POST /metrics/dlt/reprocess/batch
      */
+    @Operation(summary = "Reprocess DLT errors (dynamic)",
+            description = "Reprocess pending DLT errors by ID, topic, microservice, or all")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success",
+                    content = @Content(schema = @Schema(implementation = BatchReprocessResult.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid request")
+    })
     @PostMapping("/dlt/reprocess/batch")
-    public ResponseEntity<ApiResponse<BatchReprocessResult>> reprocessDynamic(@RequestBody ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
+    public ResponseEntity<ApiDtoResponse<BatchReprocessResult>> reprocessDynamic(@RequestBody ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
 
         //{
         //    "type": "IDS",
@@ -162,13 +225,13 @@ public class MetricsController {
 
 
         if (request == null || request.getType() == null || request.getType().isEmpty()) {
-            ApiResponse<BatchReprocessResult> errorResponse = ApiResponse.error(
+            ApiDtoResponse<BatchReprocessResult> errorResponse = ApiDtoResponse.error(
                     "Reprocess type is required (IDS, TOPIC, MICROSERVICE, ALL)",
                     "INVALID_REQUEST");
             return ResponseEntity.badRequest().body(errorResponse);
         }
 
-        ApiResponse<BatchReprocessResult> response = dltReprocessService.reprocessDynamic(request);
+        ApiDtoResponse<BatchReprocessResult> response = dltReprocessService.reprocessDynamic(request);
 
         log.warn("DYNAMIC DLT REPROCESS - type: {}, total: {}, success: {}, failed: {}",
                 request.getType(),
