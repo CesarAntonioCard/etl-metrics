@@ -1,0 +1,1909 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ETL Kafka Metrics Monitor</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Vanilla CSS Custom Design -->
+    <style>
+        :root {
+            --bg-base: #090d16;
+            --bg-surface: #111827;
+            --bg-sidebar: #0f1322;
+            --bg-card: #1e293b70;
+            --border-color: #2e3b52;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --primary-glow: rgba(59, 130, 246, 0.35);
+            --success: #10b981;
+            --success-glow: rgba(16, 185, 129, 0.25);
+            --warning: #f59e0b;
+            --warning-glow: rgba(245, 158, 11, 0.25);
+            --danger: #ef4444;
+            --danger-glow: rgba(239, 68, 68, 0.25);
+            --selection: #475569;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        body {
+            background-color: var(--bg-base);
+            color: var(--text-main);
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+        }
+
+        /* Sidebar Container */
+        .sidebar {
+            width: 280px;
+            background-color: var(--bg-sidebar);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 24px 16px;
+            flex-shrink: 0;
+            z-index: 10;
+        }
+
+        .sidebar-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 12px;
+            margin-bottom: 32px;
+        }
+
+        .sidebar-brand i {
+            color: var(--primary);
+            filter: drop-shadow(0 0 8px var(--primary-glow));
+        }
+
+        .sidebar-brand h1 {
+            font-size: 1.25rem;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+            background: linear-gradient(135deg, #60a5fa, #3b82f6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .menu-list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .menu-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 16px;
+            border-radius: 8px;
+            color: var(--text-muted);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            border: 1px solid transparent;
+        }
+
+        .menu-item:hover {
+            color: var(--text-main);
+            background-color: rgba(255, 255, 255, 0.03);
+        }
+
+        .menu-item.active {
+            color: var(--text-main);
+            background-color: rgba(59, 130, 246, 0.15);
+            border: 1px solid rgba(59, 130, 246, 0.3);
+            box-shadow: inset 0 0 12px rgba(59, 130, 246, 0.1);
+        }
+
+        .menu-item i {
+            width: 20px;
+            height: 20px;
+            transition: transform 0.2s ease;
+        }
+
+        .menu-item.active i {
+            color: var(--primary);
+            filter: drop-shadow(0 0 4px var(--primary-glow));
+        }
+
+        .sidebar-footer {
+            border-top: 1px solid var(--border-color);
+            padding-top: 20px;
+            margin-top: auto;
+        }
+
+        /* Main Content Panel */
+        .main-content {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Top Header */
+        .header {
+            height: 70px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 32px;
+            background-color: rgba(17, 24, 39, 0.6);
+            backdrop-filter: blur(12px);
+            z-index: 5;
+        }
+
+        .header-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header-title h2 {
+            font-size: 1.25rem;
+            font-weight: 700;
+        }
+
+        .header-controls {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .refresh-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border-color);
+            padding: 6px 12px;
+            border-radius: 20px;
+        }
+
+        .pulse-indicator {
+            width: 8px;
+            height: 8px;
+            background-color: var(--success);
+            border-radius: 50%;
+            box-shadow: 0 0 8px var(--success);
+            animation: pulse-glow 2s infinite;
+        }
+
+        @keyframes pulse-glow {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+            }
+            70% {
+                transform: scale(1);
+                box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+            }
+        }
+
+        /* View Content Wrappers */
+        .content-body {
+            flex-grow: 1;
+            padding: 32px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 32px;
+        }
+
+        .view-pane {
+            display: none;
+            flex-direction: column;
+            gap: 32px;
+            animation: fade-in 0.3s ease;
+        }
+
+        .view-pane.active {
+            display: flex;
+        }
+
+        @keyframes fade-in {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* Generic CSS Grid & Responsive Layouts */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+        }
+
+        /* Glassmorphic Stat Cards */
+        .card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
+            backdrop-filter: blur(8px);
+            position: relative;
+            overflow: hidden;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .card:hover {
+            transform: translateY(-4px);
+            border-color: rgba(255, 255, 255, 0.15);
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 3px;
+            background: transparent;
+        }
+
+        .card-primary::before { background: linear-gradient(90deg, var(--primary), transparent); }
+        .card-success::before { background: linear-gradient(90deg, var(--success), transparent); }
+        .card-warning::before { background: linear-gradient(90deg, var(--warning), transparent); }
+        .card-danger::before { background: linear-gradient(90deg, var(--danger), transparent); }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            color: var(--text-muted);
+            font-size: 0.875rem;
+            font-weight: 600;
+            margin-bottom: 12px;
+        }
+
+        .card-header i {
+            opacity: 0.8;
+        }
+
+        .card-value {
+            font-size: 2rem;
+            font-weight: 800;
+            margin-bottom: 8px;
+            letter-spacing: -0.5px;
+        }
+
+        .card-subtext {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        /* Charts Layout */
+        .charts-row {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 24px;
+        }
+
+        @media (max-width: 1024px) {
+            .charts-row {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .chart-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 24px;
+            backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            height: 380px;
+        }
+
+        .chart-card h3 {
+            font-size: 1rem;
+            font-weight: 600;
+            margin-bottom: 20px;
+            color: var(--text-main);
+        }
+
+        .chart-container {
+            position: relative;
+            flex-grow: 1;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Microservices Grid & Detailed Cards */
+        .ms-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 24px;
+        }
+
+        .ms-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            transition: all 0.3s ease;
+        }
+
+        .ms-card:hover {
+            border-color: var(--primary);
+            box-shadow: 0 4px 20px rgba(59, 130, 246, 0.1);
+        }
+
+        .ms-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+
+        .ms-name-section h3 {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--text-main);
+            margin-bottom: 4px;
+        }
+
+        .ms-badge {
+            background-color: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            color: var(--success);
+            font-size: 0.75rem;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+
+        .ms-badge-danger {
+            background-color: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            color: var(--danger);
+        }
+
+        .ms-stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.05);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            padding: 16px 0;
+        }
+
+        .ms-stat-item {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .ms-stat-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .ms-stat-value {
+            font-size: 1.1rem;
+            font-weight: 700;
+        }
+
+        .progress-bar-container {
+            width: 100%;
+            height: 6px;
+            background-color: rgba(255, 255, 255, 0.05);
+            border-radius: 3px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            border-radius: 3px;
+            transition: width 0.5s ease;
+        }
+
+        .progress-bar-success { background-color: var(--success); }
+        .progress-bar-danger { background-color: var(--danger); }
+
+        /* Premium Buttons */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            padding: 10px 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            border: 1px solid transparent;
+            text-decoration: none;
+            outline: none;
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background-color: #2563eb;
+            box-shadow: 0 0 15px var(--primary-glow);
+        }
+
+        .btn-secondary {
+            background-color: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+        }
+
+        .btn-secondary:hover {
+            background-color: rgba(255, 255, 255, 0.08);
+            border-color: var(--text-muted);
+        }
+
+        .btn-danger {
+            background-color: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+        }
+
+        .btn-danger:hover {
+            background-color: var(--danger);
+            color: white;
+            box-shadow: 0 0 15px var(--danger-glow);
+        }
+
+        .btn-sm {
+            padding: 6px 12px;
+            font-size: 0.75rem;
+            border-radius: 6px;
+        }
+
+        .btn-action-group {
+            display: flex;
+            gap: 8px;
+        }
+
+        /* Table Components & Styling */
+        .table-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .table-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 20px 24px;
+            border-bottom: 1px solid var(--border-color);
+            background-color: rgba(255, 255, 255, 0.02);
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+
+        .table-search {
+            position: relative;
+            width: 320px;
+        }
+
+        .table-search i {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            width: 16px;
+            height: 16px;
+        }
+
+        .table-search input {
+            width: 100%;
+            background-color: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 12px 8px 36px;
+            color: var(--text-main);
+            outline: none;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
+        }
+
+        .table-search input:focus {
+            border-color: var(--primary);
+            background-color: rgba(255, 255, 255, 0.06);
+            box-shadow: 0 0 0 3px var(--primary-glow);
+        }
+
+        .table-wrapper {
+            overflow-x: auto;
+            width: 100%;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 0.875rem;
+        }
+
+        th {
+            background-color: rgba(255, 255, 255, 0.02);
+            color: var(--text-muted);
+            font-weight: 600;
+            padding: 14px 20px;
+            border-bottom: 1px solid var(--border-color);
+            text-transform: uppercase;
+            font-size: 0.75rem;
+            letter-spacing: 0.5px;
+        }
+
+        td {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border-color);
+            color: var(--text-main);
+            vertical-align: middle;
+        }
+
+        tr:last-child td {
+            border-bottom: none;
+        }
+
+        tr:hover td {
+            background-color: rgba(255, 255, 255, 0.015);
+        }
+
+        /* Checkbox custom style */
+        .checkbox-container {
+            display: inline-flex;
+            align-items: center;
+            cursor: pointer;
+        }
+
+        .checkbox-container input {
+            display: none;
+        }
+
+        .checkbox-custom {
+            width: 18px;
+            height: 18px;
+            border: 1.5px solid var(--border-color);
+            border-radius: 4px;
+            background-color: transparent;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease;
+        }
+
+        .checkbox-container input:checked + .checkbox-custom {
+            background-color: var(--primary);
+            border-color: var(--primary);
+        }
+
+        .checkbox-custom i {
+            color: white;
+            width: 12px;
+            height: 12px;
+            opacity: 0;
+            transition: opacity 0.1s ease;
+        }
+
+        .checkbox-container input:checked + .checkbox-custom i {
+            opacity: 1;
+        }
+
+        /* DLT Terminal specific row details expansion */
+        .expanded-row-details {
+            background-color: rgba(0, 0, 0, 0.3) !important;
+        }
+
+        .details-container {
+            padding: 16px 24px 24px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .details-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 768px) {
+            .details-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .detail-block {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .detail-block label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+
+        .payload-container {
+            background-color: #0b0f19;
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 14px;
+            max-height: 250px;
+            overflow-y: auto;
+            position: relative;
+        }
+
+        .payload-container pre {
+            font-family: 'Fira Code', monospace;
+            font-size: 0.8rem;
+            color: #38bdf8;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .btn-copy {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            background-color: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: var(--text-muted);
+            border-radius: 4px;
+            width: 28px;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.1s ease;
+        }
+
+        .btn-copy:hover {
+            color: white;
+            background-color: rgba(255, 255, 255, 0.1);
+        }
+
+        .error-message-block {
+            background-color: rgba(239, 68, 68, 0.05);
+            border-left: 3px solid var(--danger);
+            padding: 12px;
+            border-radius: 0 6px 6px 0;
+            font-family: 'Fira Code', monospace;
+            font-size: 0.8rem;
+            color: #fca5a5;
+        }
+
+        /* Floating Toasts */
+        .toast-container {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 9999;
+        }
+
+        .toast {
+            background-color: #1e293b;
+            border: 1px solid var(--border-color);
+            padding: 14px 20px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.5);
+            min-width: 320px;
+            max-width: 450px;
+            transform: translateX(120%);
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .toast.show {
+            transform: translateX(0);
+        }
+
+        .toast-success { border-left: 4px solid var(--success); }
+        .toast-info { border-left: 4px solid var(--primary); }
+        .toast-warning { border-left: 4px solid var(--warning); }
+        .toast-error { border-left: 4px solid var(--danger); }
+
+        .toast-content {
+            flex-grow: 1;
+        }
+
+        .toast-title {
+            font-size: 0.875rem;
+            font-weight: 700;
+            margin-bottom: 2px;
+        }
+
+        .toast-message {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+
+        .toast-close {
+            cursor: pointer;
+            color: var(--text-muted);
+            transition: color 0.1s ease;
+        }
+
+        .toast-close:hover {
+            color: white;
+        }
+
+        /* Pagination & Empty views */
+        .empty-state {
+            padding: 48px;
+            text-align: center;
+            color: var(--text-muted);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .empty-state i {
+            color: var(--text-muted);
+            opacity: 0.3;
+        }
+
+        .dlt-bulk-actions {
+            display: none;
+            align-items: center;
+            gap: 12px;
+            animation: slide-up 0.2s ease;
+        }
+
+        .selected-count-badge {
+            background-color: var(--primary);
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+
+        @keyframes slide-up {
+            from {
+                opacity: 0;
+                transform: translateY(4px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+        <div class="sidebar-top">
+            <div class="sidebar-brand">
+                <i data-lucide="activity" style="width: 28px; height: 28px;"></i>
+                <h1>MS4M ETL Monitor</h1>
+            </div>
+            <ul class="menu-list">
+                <li>
+                    <a class="menu-item active" data-target="view-dashboard">
+                        <i data-lucide="layout-dashboard"></i>
+                        <span>Resumen Global</span>
+                    </a>
+                </li>
+                <li>
+                    <a class="menu-item" data-target="view-microservices">
+                        <i data-lucide="server"></i>
+                        <span>Microservicios</span>
+                    </a>
+                </li>
+                <li>
+                    <a class="menu-item" data-target="view-topics">
+                        <i data-lucide="layers"></i>
+                        <span>Temas (Topics)</span>
+                    </a>
+                </li>
+                <li>
+                    <a class="menu-item" data-target="view-dlt">
+                        <i data-lucide="terminal"></i>
+                        <span>Consola DLT Errors</span>
+                    </a>
+                </li>
+            </ul>
+        </div>
+        <div class="sidebar-footer">
+            <button class="btn btn-danger btn-sm" style="width: 100%" id="btn-global-reset">
+                <i data-lucide="trash-2"></i>
+                Resetear Métricas
+            </button>
+        </div>
+    </aside>
+
+    <!-- Main Content Panel -->
+    <main class="main-content">
+        <!-- Top Header -->
+        <header class="header">
+            <div class="header-title">
+                <h2 id="page-view-title">Resumen Global</h2>
+            </div>
+            <div class="header-controls">
+                <div class="refresh-status">
+                    <div class="pulse-indicator"></div>
+                    <span id="txt-last-update">Actualizado: --:--:--</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <label for="select-refresh-rate" style="font-size: 0.8rem; color: var(--text-muted);">Auto-actualizar:</label>
+                    <select id="select-refresh-rate" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 4px 8px; border-radius: 6px; outline: none; font-size: 0.8rem;">
+                        <option value="0">Apagado</option>
+                        <option value="5" selected>5 seg</option>
+                        <option value="10">10 seg</option>
+                        <option value="30">30 seg</option>
+                    </select>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-force-refresh">
+                    <i data-lucide="refresh-cw"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- View Scroll Area -->
+        <div class="content-body">
+
+            <!-- 1. DASHBOARD VIEW -->
+            <div id="view-dashboard" class="view-pane active">
+                <!-- Summary Cards Grid -->
+                <div class="stats-grid">
+                    <div class="card card-primary">
+                        <div class="card-header">
+                            <span>MENSAJES RECIBIDOS</span>
+                            <i data-lucide="arrow-down-left"></i>
+                        </div>
+                        <div class="card-value" id="val-total-received">0</div>
+                        <div class="card-subtext">Cómputo acumulado global</div>
+                    </div>
+                    <div class="card card-success">
+                        <div class="card-header">
+                            <span>PROCESADOS CON ÉXITO</span>
+                            <i data-lucide="check-circle-2"></i>
+                        </div>
+                        <div class="card-value" id="val-total-success">0</div>
+                        <div class="card-subtext" id="lbl-success-percent">0% del total</div>
+                    </div>
+                    <div class="card card-warning">
+                        <div class="card-header">
+                            <span>PENDIENTES / EN VUELO</span>
+                            <i data-lucide="clock"></i>
+                        </div>
+                        <div class="card-value" id="val-total-pending">0</div>
+                        <div class="card-subtext">Porcentaje de enrutamiento</div>
+                    </div>
+                    <div class="card card-danger">
+                        <div class="card-header">
+                            <span>ERRORES DLT PENDIENTES</span>
+                            <i data-lucide="alert-triangle"></i>
+                        </div>
+                        <div class="card-value" id="val-total-dlt">0</div>
+                        <div class="card-subtext" id="lbl-dlt-reprocessed">Reprocesados con éxito: 0</div>
+                    </div>
+                </div>
+
+                <!-- Secondary counts -->
+                <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+                    <div class="card" style="padding: 16px;">
+                        <div class="card-header" style="margin-bottom: 4px;">Tasa de Éxito Global</div>
+                        <div class="card-value" style="font-size: 1.5rem;" id="val-success-rate">0.0%</div>
+                    </div>
+                    <div class="card" style="padding: 16px;">
+                        <div class="card-header" style="margin-bottom: 4px;">Microservicios Activos</div>
+                        <div class="card-value" style="font-size: 1.5rem;" id="val-active-ms">0</div>
+                    </div>
+                    <div class="card" style="padding: 16px;">
+                        <div class="card-header" style="margin-bottom: 4px;">Topics con Tránsito</div>
+                        <div class="card-value" style="font-size: 1.5rem;" id="val-active-topics">0</div>
+                    </div>
+                    <div class="card" style="padding: 16px;">
+                        <div class="card-header" style="margin-bottom: 4px;">Topics con Errores DLT</div>
+                        <div class="card-value" style="font-size: 1.5rem;" id="val-dlt-topics">0</div>
+                    </div>
+                </div>
+
+                <!-- Charts row -->
+                <div class="charts-row">
+                    <div class="chart-card">
+                        <h3>Tránsito de Mensajes por Microservicio</h3>
+                        <div class="chart-container">
+                            <canvas id="chart-ms-traffic"></canvas>
+                        </div>
+                    </div>
+                    <div class="chart-card">
+                        <h3>Tasa General de Tráfico</h3>
+                        <div class="chart-container">
+                            <canvas id="chart-overall-success"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. MICROSERVICES VIEW -->
+            <div id="view-microservices" class="view-pane">
+                <div class="ms-grid" id="container-ms-cards">
+                    <!-- Microservice cards injected by JS -->
+                </div>
+            </div>
+
+            <!-- 3. TOPICS VIEW -->
+            <div id="view-topics" class="view-pane">
+                <div class="table-card">
+                    <div class="table-controls">
+                        <div class="table-search">
+                            <i data-lucide="search"></i>
+                            <input type="text" placeholder="Filtrar temas..." id="input-search-topics">
+                        </div>
+                        <div style="color: var(--text-muted); font-size: 0.85rem;" id="lbl-topics-summary">
+                            Cargando topics...
+                        </div>
+                    </div>
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Nombre del Tema (Topic)</th>
+                                    <th>Microservicios Consumidores</th>
+                                    <th>Recibidos</th>
+                                    <th>Exitosos</th>
+                                    <th>Pendientes</th>
+                                    <th>DLT Restante / Total</th>
+                                    <th>Tasa de Éxito</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-topics">
+                                <!-- Injected by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4. DLT CONSOLE VIEW -->
+            <div id="view-dlt" class="view-pane">
+                <div class="table-card">
+                    <div class="table-controls">
+                        <div style="display: flex; gap: 12px; align-items: center;">
+                            <div class="table-search" style="width: 250px;">
+                                <i data-lucide="search"></i>
+                                <input type="text" placeholder="Buscar por ID, Mensaje..." id="input-search-dlt">
+                            </div>
+                            <select id="select-filter-dlt-ms" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
+                                <option value="">Todos los Microservicios</option>
+                            </select>
+                            <select id="select-filter-dlt-topic" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
+                                <option value="">Todos los Topics</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            <!-- Bulk actions -->
+                            <div class="dlt-bulk-actions" id="bar-dlt-bulk">
+                                <span class="selected-count-badge" id="lbl-selected-count">0 seleccionados</span>
+                                <button class="btn btn-primary btn-sm" id="btn-reprocess-selected">
+                                    <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar Seleccionados
+                                </button>
+                            </div>
+                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
+                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar Todos los Pendientes
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width: 40px;">
+                                        <label class="checkbox-container">
+                                            <input type="checkbox" id="chk-select-all">
+                                            <span class="checkbox-custom"><i data-lucide="check"></i></span>
+                                        </label>
+                                    </th>
+                                    <th>ID</th>
+                                    <th>Microservicio</th>
+                                    <th>Tema (Topic)</th>
+                                    <th>ControlSense ID</th>
+                                    <th>Tipo de Error</th>
+                                    <th>Intentos</th>
+                                    <th>Última respuesta</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-dlt">
+                                <!-- Injected by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Floating Toast Notifications Wrapper -->
+    <div class="toast-container" id="toast-wrapper"></div>
+
+    <!-- Script logic -->
+    <script>
+        // Check if opened locally via file:// protocol to route API calls directly to localhost:8060
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8060/api/metrics' : '/api/metrics';
+
+        // Local cache / state
+        let globalMetricsData = null;
+        let topicsData = [];
+        let pendingDltData = [];
+        let refreshIntervalId = null;
+
+        // Chart.js references
+        let msTrafficChart = null;
+        let overallSuccessChart = null;
+
+        // Initial loading sequence
+        document.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            initTabNavigation();
+            initControlListeners();
+            setupAutoRefresh();
+            loadAllData();
+        });
+
+        // Tab Navigation management
+        function initTabNavigation() {
+            const menuItems = document.querySelectorAll('.menu-item');
+            const viewPanes = document.querySelectorAll('.view-pane');
+            const pageViewTitle = document.getElementById('page-view-title');
+
+            menuItems.forEach(item => {
+                item.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    menuItems.forEach(i => i.classList.remove('active'));
+                    viewPanes.forEach(p => p.classList.remove('active'));
+
+                    item.classList.add('active');
+                    const targetId = item.getAttribute('data-target');
+                    const activePane = document.getElementById(targetId);
+                    activePane.classList.add('active');
+
+                    // Set header title
+                    const tabText = item.querySelector('span').textContent;
+                    pageViewTitle.textContent = tabText;
+
+                    // Trigger charts update if switching back to dashboard
+                    if (targetId === 'view-dashboard') {
+                        setTimeout(updateCharts, 50);
+                    }
+                });
+            });
+        }
+
+        // Global Event Control listeners
+        function initControlListeners() {
+            // Force refresh
+            document.getElementById('btn-force-refresh').addEventListener('click', () => {
+                const btn = document.getElementById('btn-force-refresh');
+                btn.classList.add('loading');
+                btn.style.transform = 'rotate(360deg)';
+                btn.style.transition = 'transform 0.5s ease';
+                loadAllData().then(() => {
+                    setTimeout(() => {
+                        btn.style.transform = 'none';
+                        btn.style.transition = 'none';
+                    }, 500);
+                });
+            });
+
+            // Auto-refresh speed changes
+            document.getElementById('select-refresh-rate').addEventListener('change', setupAutoRefresh);
+
+            // Global reset
+            document.getElementById('btn-global-reset').addEventListener('click', () => {
+                if (confirm('¿Estás seguro de que deseas reiniciar todas las métricas de microservicios y eliminar todos los errores DLT de la base de datos? Esta acción es irreversible.')) {
+                    fetch(`${API_BASE}/reset`, { method: 'DELETE' })
+                        .then(res => res.json())
+                        .then(data => {
+                            showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados de la base de datos.', 'success');
+                            loadAllData();
+                        })
+                        .catch(err => {
+                            showToast('Error', 'No se pudieron reiniciar las métricas. Verifica la conexión con el servidor.', 'error');
+                        });
+                }
+            });
+
+            // Topics search
+            document.getElementById('input-search-topics').addEventListener('input', renderTopicsTable);
+
+            // DLT Filters and Search
+            document.getElementById('input-search-dlt').addEventListener('input', renderDltTable);
+            document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
+            document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
+
+            // Select all checkbox in DLT Table
+            document.getElementById('chk-select-all').addEventListener('change', (e) => {
+                const checked = e.target.checked;
+                const checkboxes = document.querySelectorAll('.tbody-chk-dlt');
+                checkboxes.forEach(chk => chk.checked = checked);
+                updateDltBulkBar();
+            });
+
+            // Reprocess Selected DLTs
+            document.getElementById('btn-reprocess-selected').addEventListener('click', () => {
+                const checked = document.querySelectorAll('.tbody-chk-dlt:checked');
+                const ids = Array.from(checked).map(chk => parseInt(chk.getAttribute('data-id')));
+                if (ids.length === 0) return;
+
+                reprocessBatch({ type: 'IDS', ids });
+            });
+
+            // Reprocess All DLTs
+            document.getElementById('btn-reprocess-all').addEventListener('click', () => {
+                if (confirm('¿Estás seguro de que deseas reprogramar el reprocesamiento de TODOS los errores DLT pendientes en el sistema?')) {
+                    reprocessBatch({ type: 'ALL' });
+                }
+            });
+        }
+
+        // Setup polling frequency
+        function setupAutoRefresh() {
+            if (refreshIntervalId) {
+                clearInterval(refreshIntervalId);
+                refreshIntervalId = null;
+            }
+
+            const secs = parseInt(document.getElementById('select-refresh-rate').value);
+            if (secs > 0) {
+                refreshIntervalId = setInterval(loadAllData, secs * 1000);
+            }
+        }
+
+        // Master loader function
+        async function loadAllData() {
+            try {
+                const [globalResponse, topicsResponse, dltResponse] = await Promise.all([
+                    fetch(`${API_BASE}/global`),
+                    fetch(`${API_BASE}/topics`),
+                    fetch(`${API_BASE}/dlt/pending`)
+                ]);
+
+                if (!globalResponse.ok || !topicsResponse.ok || !dltResponse.ok) {
+                    throw new Error('Server responded with an error');
+                }
+
+                globalMetricsData = await globalResponse.json();
+                
+                const topicsJson = await topicsResponse.json();
+                topicsData = topicsJson.topics || [];
+
+                const dltJson = await dltResponse.json();
+                // Check if API returns enveloped ApiDtoResponse
+                pendingDltData = dltJson.data || dltJson || [];
+
+                // Update UI panels
+                updateHeaderTimestamp();
+                renderDashboardSummary();
+                renderMicroservicesView();
+                renderTopicsTable();
+                populateDltDropdownFilters();
+                renderDltTable();
+                
+                // Redraw graphs
+                updateCharts();
+
+            } catch (error) {
+                console.error('Failed to load metrics data:', error);
+                showToast('Error de Carga', 'No se pudieron recuperar las métricas desde la API de backend.', 'error');
+            }
+        }
+
+        function updateHeaderTimestamp() {
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            document.getElementById('txt-last-update').textContent = `Actualizado: ${timeStr}`;
+        }
+
+        // Render Overview tab
+        function renderDashboardSummary() {
+            if (!globalMetricsData) return;
+
+            document.getElementById('val-total-received').textContent = formatNum(globalMetricsData.totalMsgReceived);
+            document.getElementById('val-total-success').textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
+            
+            const successRate = globalMetricsData.overallSuccessRate || 0;
+            document.getElementById('val-success-rate').textContent = `${successRate.toFixed(2)}%`;
+            document.getElementById('lbl-success-percent').textContent = `${successRate.toFixed(1)}% del total recibido`;
+
+            document.getElementById('val-total-pending').textContent = formatNum(globalMetricsData.totalMsgPendingProcessing);
+            document.getElementById('val-total-dlt').textContent = formatNum(globalMetricsData.totalMsgDLQRemaining);
+            document.getElementById('lbl-dlt-reprocessed').textContent = `Reprocesados con éxito: ${formatNum(globalMetricsData.totalMsgReprocessedSuccessfully)}`;
+
+            document.getElementById('val-active-ms').textContent = globalMetricsData.totalMicroservices;
+            document.getElementById('val-active-topics').textContent = globalMetricsData.totalTopicsReceived;
+            document.getElementById('val-dlt-topics').textContent = globalMetricsData.totalTopicsDLQ;
+        }
+
+        // Render Microservices tab
+        function renderMicroservicesView() {
+            const container = document.getElementById('container-ms-cards');
+            container.innerHTML = '';
+
+            if (!globalMetricsData || !globalMetricsData.microservices || globalMetricsData.microservices.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state" style="grid-column: 1 / -1;">
+                        <i data-lucide="server" style="width: 48px; height: 48px;"></i>
+                        <p>No se encontraron microservicios registrados en el monitor.</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            globalMetricsData.microservices.forEach(ms => {
+                const card = document.createElement('div');
+                card.className = 'ms-card';
+
+                const rate = ms.successRate || 0;
+                const dltCount = ms.msgDLQRemaining;
+                const isHealthy = dltCount === 0;
+
+                card.innerHTML = `
+                    <div class="ms-card-header">
+                        <div class="ms-name-section">
+                            <h3>${ms.ms}</h3>
+                            <span class="ms-badge ${!isHealthy ? 'ms-badge-danger' : ''}">${isHealthy ? 'SALUDABLE' : 'ALERTA DLT'}</span>
+                        </div>
+                        <i data-lucide="cpu" style="color: ${isHealthy ? 'var(--success)' : 'var(--danger)'};"></i>
+                    </div>
+                    <div class="ms-stats">
+                        <div class="ms-stat-item">
+                            <span class="ms-stat-label">Recibidos</span>
+                            <span class="ms-stat-value">${formatNum(ms.msgReceived)}</span>
+                        </div>
+                        <div class="ms-stat-item">
+                            <span class="ms-stat-label">Éxito Rate</span>
+                            <span class="ms-stat-value" style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}">${rate.toFixed(1)}%</span>
+                        </div>
+                        <div class="ms-stat-item">
+                            <span class="ms-stat-label">Pendientes</span>
+                            <span class="ms-stat-value">${formatNum(ms.msgPending)}</span>
+                        </div>
+                        <div class="ms-stat-item">
+                            <span class="ms-stat-label">DLT Restante</span>
+                            <span class="ms-stat-value" style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}">${formatNum(dltCount)}</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted);">
+                            <span>Tasa de Procesamiento con Éxito</span>
+                            <span>${rate.toFixed(1)}%</span>
+                        </div>
+                        <div class="progress-bar-container">
+                            <div class="progress-bar-fill progress-bar-success" style="width: ${rate}%"></div>
+                        </div>
+                    </div>
+                    <div class="btn-action-group" style="margin-top: auto;">
+                        <button class="btn btn-secondary btn-sm" onclick="filterDltByMs('${ms.ms}')" style="flex-grow: 1;">
+                            <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Ver DLTs
+                        </button>
+                        <button class="btn btn-primary btn-sm btn-reprocess-ms" onclick="triggerReprocessMS('${ms.ms}')" ${dltCount === 0 ? 'disabled' : ''} style="flex-grow: 1;">
+                            <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar
+                        </button>
+                    </div>
+                `;
+
+                container.appendChild(card);
+            });
+
+            lucide.createIcons();
+        }
+
+        // Render Topics tab
+        function renderTopicsTable() {
+            const tbody = document.getElementById('tbody-topics');
+            tbody.innerHTML = '';
+
+            const query = document.getElementById('input-search-topics').value.toLowerCase().trim();
+            
+            const filteredTopics = topicsData.filter(topic => {
+                return topic.topic.toLowerCase().includes(query) || 
+                       (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
+            });
+
+            document.getElementById('lbl-topics-summary').textContent = `Mostrando ${filteredTopics.length} de ${topicsData.length} topics`;
+
+            if (filteredTopics.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="8">
+                            <div class="empty-state">
+                                <i data-lucide="layers" style="width: 40px; height: 40px;"></i>
+                                <p>No se encontraron topics que coincidan con la búsqueda.</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            filteredTopics.forEach(topic => {
+                const tr = document.createElement('tr');
+                const rate = topic.successRate || 0;
+                const dltCount = topic.msgDLQRemaining || 0;
+                const totalDlt = topic.msgDLT || 0;
+
+                tr.innerHTML = `
+                    <td style="font-weight: 600; color: white;">${topic.topic}</td>
+                    <td>
+                        <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+                            ${(topic.microservices || []).map(ms => `<span style="background: rgba(255,255,255,0.05); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; border: 1px solid var(--border-color);">${ms}</span>`).join('')}
+                        </div>
+                    </td>
+                    <td>${formatNum(topic.msgReceived)}</td>
+                    <td>${formatNum(topic.msgSuccess)}</td>
+                    <td>${formatNum(topic.msgPending)}</td>
+                    <td>
+                        <span style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}; font-weight: ${dltCount > 0 ? '700' : '400'}">
+                            ${dltCount}
+                        </span>
+                        <span style="color: var(--text-muted); font-size: 0.75rem;">/ ${totalDlt}</span>
+                    </td>
+                    <td>
+                        <span style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}; font-weight: 700;">
+                            ${rate.toFixed(1)}%
+                        </span>
+                    </td>
+                    <td>
+                        <div class="btn-action-group">
+                            <button class="btn btn-secondary btn-sm" onclick="filterDltByTopic('${topic.topic}')">
+                                <i data-lucide="eye" style="width: 12px; height: 12px;"></i> Ver DLTs
+                            </button>
+                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessTopic('${topic.topic}')" ${dltCount === 0 ? 'disabled' : ''}>
+                                <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
+                            </button>
+                        </div>
+                    </td>
+                `;
+
+                tbody.appendChild(tr);
+            });
+
+            lucide.createIcons();
+        }
+
+        // Fill DLT Filters options
+        function populateDltDropdownFilters() {
+            const selectMs = document.getElementById('select-filter-dlt-ms');
+            const selectTopic = document.getElementById('select-filter-dlt-topic');
+
+            const currentMsValue = selectMs.value;
+            const currentTopicValue = selectTopic.value;
+
+            // Extract unique microservices and topics from DLT data
+            const msSet = new Set();
+            const topicSet = new Set();
+
+            pendingDltData.forEach(dlt => {
+                if (dlt.microservice) msSet.add(dlt.microservice);
+                if (dlt.topic) topicSet.add(dlt.topic);
+            });
+
+            // Set default option, then update list
+            selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+            Array.from(msSet).sort().forEach(ms => {
+                selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
+            });
+
+            selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+            Array.from(topicSet).sort().forEach(topic => {
+                selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+            });
+        }
+
+        // Render DLT Console list
+        function renderDltTable() {
+            const tbody = document.getElementById('tbody-dlt');
+            const chkAll = document.getElementById('chk-select-all');
+            
+            // Clear checked all
+            chkAll.checked = false;
+
+            const searchQuery = document.getElementById('input-search-dlt').value.toLowerCase().trim();
+            const msFilter = document.getElementById('select-filter-dlt-ms').value;
+            const topicFilter = document.getElementById('select-filter-dlt-topic').value;
+
+            const filteredDlt = pendingDltData.filter(dlt => {
+                const matchesMs = !msFilter || dlt.microservice === msFilter;
+                const matchesTopic = !topicFilter || dlt.topic === topicFilter;
+                
+                const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType}`.toLowerCase();
+                const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
+
+                return matchesMs && matchesTopic && matchesSearch;
+            });
+
+            tbody.innerHTML = '';
+
+            if (filteredDlt.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="9">
+                            <div class="empty-state">
+                                <i data-lucide="terminal" style="width: 48px; height: 48px;"></i>
+                                <p>No hay errores DLT pendientes que coincidan con los filtros.</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                updateDltBulkBar();
+                lucide.createIcons();
+                return;
+            }
+
+            filteredDlt.forEach(dlt => {
+                const tr = document.createElement('tr');
+                tr.id = `dlt-row-${dlt.dltId}`;
+                
+                const timeStr = dlt.lastReprocessedAt ? formatDatetime(dlt.lastReprocessedAt) : 'N/A';
+
+                tr.innerHTML = `
+                    <td>
+                        <label class="checkbox-container">
+                            <input type="checkbox" class="tbody-chk-dlt" data-id="${dlt.dltId}" onchange="updateDltBulkBar()">
+                            <span class="checkbox-custom"><i data-lucide="check"></i></span>
+                        </label>
+                    </td>
+                    <td><strong style="color: var(--primary)">#${dlt.dltId}</strong></td>
+                    <td>${dlt.microservice || 'N/A'}</td>
+                    <td>${dlt.topic}</td>
+                    <td><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.controlSenseId || 'N/A'}</code></td>
+                    <td>
+                        <span style="color: #fda4af; background: rgba(225, 29, 72, 0.1); border: 1px solid rgba(225, 29, 72, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 500;">
+                            ${shortenErrorType(dlt.errorType)}
+                        </span>
+                    </td>
+                    <td style="text-align: center;">${dlt.reprocessCount}</td>
+                    <td>
+                        <span class="ms-badge ${dlt.lastReprocessResult === 'SUCCESS' ? '' : 'ms-badge-danger'}" style="font-size: 0.7rem; padding: 1px 6px;">
+                            ${dlt.lastReprocessResult || 'SIN INTENTOS'}
+                        </span>
+                    </td>
+                    <td>
+                        <div class="btn-action-group">
+                            <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
+                                <i data-lucide="info" style="width: 14px; height: 14px;"></i>
+                            </button>
+                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId})">
+                                <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
+                            </button>
+                        </div>
+                    </td>
+                `;
+
+                tbody.appendChild(tr);
+            });
+
+            updateDltBulkBar();
+            lucide.createIcons();
+        }
+
+        // Show bulk actions bar when selecting rows
+        function updateDltBulkBar() {
+            const checked = document.querySelectorAll('.tbody-chk-dlt:checked');
+            const bulkBar = document.getElementById('bar-dlt-bulk');
+            const lblCount = document.getElementById('lbl-selected-count');
+
+            if (checked.length > 0) {
+                bulkBar.style.display = 'flex';
+                lblCount.textContent = `${checked.length} seleccionado(s)`;
+            } else {
+                bulkBar.style.display = 'none';
+            }
+        }
+
+        // Helper to toggle detail inspection sub-row
+        function toggleDltRowDetails(dltId) {
+            const masterRow = document.getElementById(`dlt-row-${dltId}`);
+            let detailsRow = document.getElementById(`dlt-details-row-${dltId}`);
+
+            if (detailsRow) {
+                detailsRow.remove();
+                masterRow.classList.remove('expanded-row-details');
+                return;
+            }
+
+            // Find matching entity
+            const dlt = pendingDltData.find(item => item.dltId === dltId);
+            if (!dlt) return;
+
+            masterRow.classList.add('expanded-row-details');
+
+            detailsRow = document.createElement('tr');
+            detailsRow.id = `dlt-details-row-${dltId}`;
+            detailsRow.className = 'expanded-row-details';
+
+            // Format raw JSON value if possible
+            let formattedPayload = dlt.originalValue;
+            try {
+                const parsed = JSON.parse(dlt.originalValue);
+                formattedPayload = JSON.stringify(parsed, null, 4);
+            } catch(e) {}
+
+            detailsRow.innerHTML = `
+                <td colspan="9">
+                    <div class="details-container">
+                        <div class="details-grid">
+                            <div class="detail-block">
+                                <label>Error Type Full Class</label>
+                                <span style="font-size: 0.85rem; color: #f43f5e; font-weight: 500;">${dlt.errorType}</span>
+                            </div>
+                            <div class="detail-block">
+                                <label>Historial de Reprocesamiento</label>
+                                <span style="font-size: 0.85rem;">
+                                    Intentos: <strong>${dlt.reprocessCount}</strong> | 
+                                    Último intento: <strong>${dlt.lastReprocessedAt ? formatDatetime(dlt.lastReprocessedAt) : 'Ninguno'}</strong> | 
+                                    Resultado: <strong style="color: ${dlt.lastReprocessResult === 'SUCCESS' ? 'var(--success)' : 'var(--danger)'}">${dlt.lastReprocessResult || 'Ninguno'}</strong>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="detail-block">
+                            <label>Mensaje de Excepción</label>
+                            <div class="error-message-block">
+                                ${dlt.errorMessage}
+                            </div>
+                        </div>
+                        <div class="detail-block" style="position: relative;">
+                            <label>Payload Original (JSON/Mensaje)</label>
+                            <div class="payload-container">
+                                <button class="btn-copy" onclick="copyTextToClipboard(this, \`${dlt.originalValue.replace(/`/g, '\\`').replace(/\$/g, '\\$')}\`)" title="Copiar Payload">
+                                    <i data-lucide="copy" style="width: 14px; height: 14px;"></i>
+                                </button>
+                                <pre><code>${escapeHtml(formattedPayload)}</code></pre>
+                            </div>
+                        </div>
+                    </div>
+                </td>
+            `;
+
+            // Insert after master row
+            masterRow.parentNode.insertBefore(detailsRow, masterRow.nextSibling);
+            lucide.createIcons();
+        }
+
+        // Navigation filter wrappers
+        window.filterDltByMs = function(msName) {
+            document.querySelector('.menu-item[data-target="view-dlt"]').click();
+            document.getElementById('select-filter-dlt-ms').value = msName;
+            document.getElementById('select-filter-dlt-topic').value = '';
+            renderDltTable();
+        };
+
+        window.filterDltByTopic = function(topicName) {
+            document.querySelector('.menu-item[data-target="view-dlt"]').click();
+            document.getElementById('select-filter-dlt-ms').value = '';
+            document.getElementById('select-filter-dlt-topic').value = topicName;
+            renderDltTable();
+        };
+
+        // Individual reprocess calls
+        window.triggerReprocessSingle = function(dltId) {
+            showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
+            fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
+                .then(res => res.json())
+                .then(response => {
+                    // response represents ApiDtoResponse
+                    if (response.success) {
+                        showToast('Éxito', `DLT #${dltId} reprocesado con éxito.`, 'success');
+                    } else {
+                        showToast('Fallo en Reprocesamiento', response.message || `Error al procesar DLT #${dltId}`, 'warning');
+                    }
+                    loadAllData();
+                })
+                .catch(err => {
+                    showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
+                });
+        };
+
+        window.triggerReprocessMS = function(msName) {
+            showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
+            reprocessBatch({ type: 'MICROSERVICE', name: msName });
+        };
+
+        window.triggerReprocessTopic = function(topicName) {
+            showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
+            reprocessBatch({ type: 'TOPIC', name: topicName });
+        };
+
+        // Reprocess dynamic batch executor
+        function reprocessBatch(requestPayload) {
+            showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
+            
+            fetch(`${API_BASE}/dlt/reprocess/batch`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestPayload)
+            })
+            .then(res => res.json())
+            .then(response => {
+                if (response.success && response.data) {
+                    const result = response.data;
+                    showToast('Lote Completado', `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
+                } else {
+                    showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
+                }
+                loadAllData();
+            })
+            .catch(err => {
+                showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
+            });
+        }
+
+        // Charts configuration & redraws
+        function updateCharts() {
+            if (!globalMetricsData) return;
+
+            const msList = globalMetricsData.microservices || [];
+            
+            // 1. Bar Chart: Traffic per Microservice
+            const msLabels = msList.map(ms => ms.ms);
+            const msReceivedData = msList.map(ms => ms.msgReceived);
+            const msSuccessData = msList.map(ms => ms.msgSuccess);
+            const msDltData = msList.map(ms => ms.msgDLQRemaining);
+
+            if (msTrafficChart) {
+                msTrafficChart.data.labels = msLabels;
+                msTrafficChart.data.datasets[0].data = msReceivedData;
+                msTrafficChart.data.datasets[1].data = msSuccessData;
+                msTrafficChart.data.datasets[2].data = msDltData;
+                msTrafficChart.update();
+            } else {
+                const ctx = document.getElementById('chart-ms-traffic').getContext('2d');
+                msTrafficChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: msLabels,
+                        datasets: [
+                            {
+                                label: 'Recibidos',
+                                data: msReceivedData,
+                                backgroundColor: 'rgba(59, 130, 246, 0.6)',
+                                borderColor: 'rgba(59, 130, 246, 1)',
+                                borderWidth: 1
+                            },
+                            {
+                                label: 'Exitosos',
+                                data: msSuccessData,
+                                backgroundColor: 'rgba(16, 185, 129, 0.6)',
+                                borderColor: 'rgba(16, 185, 129, 1)',
+                                borderWidth: 1
+                            },
+                            {
+                                label: 'DLT Restantes',
+                                data: msDltData,
+                                backgroundColor: 'rgba(239, 68, 68, 0.6)',
+                                borderColor: 'rgba(239, 68, 68, 1)',
+                                borderWidth: 1
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                labels: { color: '#94a3b8' }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                                ticks: { color: '#94a3b8' }
+                            },
+                            y: {
+                                grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                                ticks: { color: '#94a3b8' }
+                            }
+                        }
+                    }
+                });
+            }
+
+            // 2. Doughnut Chart: Overall success rate vs DLT
+            const totalSuccess = globalMetricsData.totalMsgSuccessfully || 0;
+            const totalDltRemaining = globalMetricsData.totalMsgDLQRemaining || 0;
+            const totalPending = globalMetricsData.totalMsgPendingProcessing || 0;
+
+            if (overallSuccessChart) {
+                overallSuccessChart.data.datasets[0].data = [totalSuccess, totalDltRemaining, totalPending];
+                overallSuccessChart.update();
+            } else {
+                const ctx = document.getElementById('chart-overall-success').getContext('2d');
+                overallSuccessChart = new Chart(ctx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Éxito', 'DLT Restante', 'Pendiente / Tránsito'],
+                        datasets: [{
+                            data: [totalSuccess, totalDltRemaining, totalPending],
+                            backgroundColor: [
+                                'rgba(16, 185, 129, 0.65)',
+                                'rgba(239, 68, 68, 0.65)',
+                                'rgba(245, 158, 11, 0.65)'
+                            ],
+                            borderColor: [
+                                '#10b981',
+                                '#ef4444',
+                                '#f59e0b'
+                            ],
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: { color: '#94a3b8', boxWidth: 12 }
+                            }
+                        },
+                        cutout: '70%'
+                    }
+                });
+            }
+        }
+
+        // Float notification Toast helper
+        function showToast(title, message, type = 'info') {
+            const wrapper = document.getElementById('toast-wrapper');
+            const toast = document.createElement('div');
+            toast.className = `toast toast-${type}`;
+
+            let iconName = 'info';
+            if (type === 'success') iconName = 'check-circle-2';
+            if (type === 'warning') iconName = 'alert-circle';
+            if (type === 'error') iconName = 'x-circle';
+
+            toast.innerHTML = `
+                <i data-lucide="${iconName}"></i>
+                <div class="toast-content">
+                    <div class="toast-title">${title}</div>
+                    <div class="toast-message">${message}</div>
+                </div>
+                <div class="toast-close"><i data-lucide="x"></i></div>
+            `;
+
+            wrapper.appendChild(toast);
+            lucide.createIcons();
+
+            // Trigger animation
+            setTimeout(() => toast.classList.add('show'), 10);
+
+            // Click to close
+            toast.querySelector('.toast-close').addEventListener('click', () => {
+                toast.classList.remove('show');
+                setTimeout(() => toast.remove(), 300);
+            });
+
+            // Auto dismiss
+            setTimeout(() => {
+                if (toast.parentNode) {
+                    toast.classList.remove('show');
+                    setTimeout(() => toast.remove(), 300);
+                }
+            }, 6000);
+        }
+
+        // Copy text clipboard helper
+        window.copyTextToClipboard = function(btnElement, text) {
+            navigator.clipboard.writeText(text).then(() => {
+                // Show copied success check temporarily on button
+                const icon = btnElement.querySelector('i');
+                const prevHtml = btnElement.innerHTML;
+                btnElement.innerHTML = '<i data-lucide="check" style="width: 14px; height: 14px; color: var(--success);"></i>';
+                lucide.createIcons();
+                showToast('Copiado', 'Payload copiado al portapapeles.', 'info');
+                
+                setTimeout(() => {
+                    btnElement.innerHTML = prevHtml;
+                    lucide.createIcons();
+                }, 1500);
+            }).catch(err => {
+                showToast('Error', 'No se pudo copiar el texto.', 'error');
+            });
+        };
+
+        // Utility formatters & sanitizers
+        function formatNum(num) {
+            return (num || 0).toLocaleString();
+        }
+
+        function formatDatetime(dtString) {
+            // dtString expected format: "2026-05-27T15:30:00" or similar LocalDateTime string
+            try {
+                const date = new Date(dtString);
+                if (isNaN(date.getTime())) return dtString;
+                return date.toLocaleString();
+            } catch(e) {
+                return dtString;
+            }
+        }
+
+        function shortenErrorType(type) {
+            if (!type) return 'Error';
+            const parts = type.split('.');
+            return parts[parts.length - 1];
+        }
+
+        function escapeHtml(text) {
+            if (!text) return '';
+            return text
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+        }
+    </script>
+</body>
+</html>

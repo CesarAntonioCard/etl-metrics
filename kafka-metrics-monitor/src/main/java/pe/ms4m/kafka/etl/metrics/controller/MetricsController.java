@@ -17,6 +17,7 @@ import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
@@ -26,6 +27,7 @@ import java.util.Optional;
 @RestController
 @RequestMapping("/metrics")
 @RequiredArgsConstructor
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.DELETE, RequestMethod.PUT, RequestMethod.OPTIONS})
 @Tag(name = "Metrics", description = "Endpoints for querying Kafka metrics")
 @Slf4j
 public class MetricsController {
@@ -240,5 +242,22 @@ public class MetricsController {
                 response.getData() != null ? response.getData().getFailedCount() : 0);
 
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Get pending DLT errors
+     * GET /metrics/dlt/pending
+     */
+    @Operation(summary = "Get pending DLT errors",
+            description = "Returns a list of pending DLT errors, optionally filtered by topic or microservice")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success")
+    })
+    @GetMapping("/dlt/pending")
+    public ResponseEntity<ApiDtoResponse<List<DltStatusDTO>>> getPendingDltErrors(
+            @RequestParam(required = false) String topic,
+            @RequestParam(required = false) String microservice) {
+        List<DltStatusDTO> pending = metricsQueryService.getPendingDltErrors(topic, microservice);
+        return ResponseEntity.ok(ApiDtoResponse.success(pending));
     }
 }

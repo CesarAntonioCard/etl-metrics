@@ -329,6 +329,7 @@ public class MetricsQueryService {
                 .map(error -> DltStatusDTO.builder()
                         .dltId(error.getId())
                         .topic(error.getTopicName())
+                        .microservice(error.getMicroserviceName())
                         .controlSenseId(error.getControlSenseId())
                         .reprocessed(error.getReprocessCount() > 0)
                         .reprocessedSuccessfully(error.getReprocessedSuccessfully())
@@ -359,5 +360,42 @@ public class MetricsQueryService {
                 .pendingCount((int) pendingCount)
                 .items(filteredResults)
                 .build();
+    }
+
+    /**
+     * Get all pending DLT errors, optionally filtered by topic or microservice
+     */
+    public List<DltStatusDTO> getPendingDltErrors(String topic, String microservice) {
+        List<DltErrorEntity> errors;
+        if (topic != null && !topic.isEmpty() && microservice != null && !microservice.isEmpty()) {
+            errors = dltErrorsRepository.findByMicroserviceNameAndTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(microservice, topic);
+        } else if (topic != null && !topic.isEmpty()) {
+            errors = dltErrorsRepository.findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(topic);
+        } else if (microservice != null && !microservice.isEmpty()) {
+            errors = dltErrorsRepository.findByMicroserviceNameAndReprocessedSuccessfullyFalse(microservice);
+            errors = new ArrayList<>(errors); // ensure list is mutable for sorting
+            errors.sort(Comparator.comparing(DltErrorEntity::getOccurredAt).reversed());
+        } else {
+            errors = dltErrorsRepository.findByReprocessedSuccessfullyFalse();
+            errors = new ArrayList<>(errors); // ensure list is mutable for sorting
+            errors.sort(Comparator.comparing(DltErrorEntity::getOccurredAt).reversed());
+        }
+
+        return errors.stream()
+                .map(error -> DltStatusDTO.builder()
+                        .dltId(error.getId())
+                        .topic(error.getTopicName())
+                        .microservice(error.getMicroserviceName())
+                        .controlSenseId(error.getControlSenseId())
+                        .reprocessed(error.getReprocessCount() > 0)
+                        .reprocessedSuccessfully(error.getReprocessedSuccessfully())
+                        .reprocessCount(error.getReprocessCount())
+                        .lastReprocessResult(error.getLastReprocessResult())
+                        .lastReprocessedAt(error.getLastReprocessedAt())
+                        .originalValue(error.getOriginalValue())
+                        .errorType(error.getErrorType())
+                        .errorMessage(error.getErrorMessage())
+                        .build())
+                .collect(Collectors.toList());
     }
 }

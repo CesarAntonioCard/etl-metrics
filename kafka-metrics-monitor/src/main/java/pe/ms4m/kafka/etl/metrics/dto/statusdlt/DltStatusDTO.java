@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 public class DltStatusDTO {
     private Long dltId;
     private String topic;
+    private String microservice;
     private String controlSenseId;
     private boolean reprocessed;
     private boolean reprocessedSuccessfully;
