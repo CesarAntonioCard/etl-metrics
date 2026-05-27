@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import pe.ms4m.kafka.etl.metrics.dto.*;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.entity.MicroserviceTopicMetricsEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
@@ -317,4 +319,45 @@ public class MetricsQueryService {
         return errorTypes;
     }
 
+    /**
+     * Get DLT reprocess status for multiple IDs with summary and filter
+     */
+    public DltStatusBatchResponse getDltStatusBatch(List<Long> ids, Boolean onlySuccess) {
+        List<DltErrorEntity> errors = dltErrorsRepository.findAllById(ids);
+
+        List<DltStatusDTO> allResults = errors.stream()
+                .map(error -> DltStatusDTO.builder()
+                        .dltId(error.getId())
+                        .topic(error.getTopicName())
+                        .controlSenseId(error.getControlSenseId())
+                        .reprocessed(error.getReprocessCount() > 0)
+                        .reprocessedSuccessfully(error.getReprocessedSuccessfully())
+                        .reprocessCount(error.getReprocessCount())
+                        .lastReprocessResult(error.getLastReprocessResult())
+                        .lastReprocessedAt(error.getLastReprocessedAt())
+                        .originalValue(error.getOriginalValue())
+                        .errorType(error.getErrorType())
+                        .errorMessage(error.getErrorMessage())
+                        .build())
+                .collect(Collectors.toList());
+
+        // Filter by onlySuccess if present
+        List<DltStatusDTO> filteredResults = allResults;
+        if (onlySuccess != null) {
+            filteredResults = allResults.stream()
+                    .filter(r -> r.isReprocessedSuccessfully() == onlySuccess)
+                    .collect(Collectors.toList());
+        }
+
+        // Calculate summary
+        long successCount = allResults.stream().filter(DltStatusDTO::isReprocessedSuccessfully).count();
+        long pendingCount = allResults.size() - successCount;
+
+        return DltStatusBatchResponse.builder()
+                .total(allResults.size())
+                .successCount((int) successCount)
+                .pendingCount((int) pendingCount)
+                .items(filteredResults)
+                .build();
+    }
 }

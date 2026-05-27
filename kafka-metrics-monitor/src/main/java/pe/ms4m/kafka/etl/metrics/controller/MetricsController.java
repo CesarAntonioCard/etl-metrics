@@ -10,6 +10,8 @@ import pe.ms4m.kafka.etl.metrics.dto.*;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
+import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
@@ -77,11 +79,41 @@ public class MetricsController {
     }
 
     @DeleteMapping("/reset")
-    public ResponseEntity<ApiResponse<Void>> resetAllMetrics() {
+    public ResponseEntity<ApiResponse<Void>> getStatusDLTMessages() {
         metricsQueryService.resetAllMetrics();
         ApiResponse<Void> response = ApiResponse.success(null, "All metrics and DLT errors have been reset");
         log.warn("ALL METRICS HAVE BEEN RESET via API");
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Get reprocess status for multiple DLT errors by IDs with summary and filter
+     * POST /metrics/dlt/status/batch?onlySuccess=true
+     * POST /metrics/dlt/status/batch?onlySuccess=false
+     */
+    @PostMapping("/dlt/status/batch")
+    public ResponseEntity<ApiResponse<DltStatusBatchResponse>> getDltStatusBatch(
+            @RequestBody List<Long> ids,
+            @RequestParam(required = false) Boolean onlySuccess) {
+
+        if (ids == null || ids.isEmpty()) {
+            ApiResponse<DltStatusBatchResponse> response = ApiResponse.error(
+                    "List of IDs cannot be empty",
+                    "EMPTY_REQUEST"
+            );
+            return ResponseEntity.badRequest().body(response);
+        }
+
+        DltStatusBatchResponse result = metricsQueryService.getDltStatusBatch(ids, onlySuccess);
+
+        if (result.getTotal() == 0) {
+            return ResponseEntity.ok(ApiResponse.success(
+                    result,
+                    "No DLT errors found for the provided IDs"
+            ));
+        }
+
+        return ResponseEntity.ok(ApiResponse.success(result));
     }
 
     @PostMapping("/dlt/reprocess/{id}")
