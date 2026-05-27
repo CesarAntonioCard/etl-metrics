@@ -7,11 +7,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import pe.ms4m.kafka.etl.metrics.dto.*;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 @RestController
@@ -101,5 +103,47 @@ public class MetricsController {
         };
 
         return ResponseEntity.status(status).body(response);
+    }
+
+    /**
+     * Reprocess multiple DLT errors by IDs
+     * POST /metrics/dlt/reprocess/batch
+     */
+    @PostMapping("/dlt/reprocess/batch")
+    public ResponseEntity<ApiResponse<BatchReprocessResult>> reprocessDynamic(@RequestBody ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
+
+        //{
+        //    "type": "IDS",
+        //    "ids": [123, 456, 789]
+        //}
+        //{
+        //    "type": "TOPIC",
+        //    "name": "topic-name"
+        //}
+        //{
+        //    "type": "MICROSERVICE",
+        //    "name": "microservice-name"
+        //}
+        //{
+        //    "type": "ALL"
+        //}
+
+
+        if (request == null || request.getType() == null || request.getType().isEmpty()) {
+            ApiResponse<BatchReprocessResult> errorResponse = ApiResponse.error(
+                    "Reprocess type is required (IDS, TOPIC, MICROSERVICE, ALL)",
+                    "INVALID_REQUEST");
+            return ResponseEntity.badRequest().body(errorResponse);
+        }
+
+        ApiResponse<BatchReprocessResult> response = dltReprocessService.reprocessDynamic(request);
+
+        log.warn("DYNAMIC DLT REPROCESS - type: {}, total: {}, success: {}, failed: {}",
+                request.getType(),
+                response.getData() != null ? response.getData().getTotal() : 0,
+                response.getData() != null ? response.getData().getSuccessCount() : 0,
+                response.getData() != null ? response.getData().getFailedCount() : 0);
+
+        return ResponseEntity.ok(response);
     }
 }

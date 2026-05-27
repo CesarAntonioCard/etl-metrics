@@ -33,4 +33,16 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
 
     @Query("SELECT d.reprocessCount FROM DltErrorEntity d WHERE d.id = :originalDltId")
     Optional<Integer> findReprocessCountById(@Param("originalDltId") Long originalDltId);
+
+    //Reprocess
+    // Para TOPIC
+    List<DltErrorEntity> findByTopicNameAndReprocessedSuccessfullyFalse(String topicName);
+
+    // Para MICROSERVICE
+    List<DltErrorEntity> findByMicroserviceNameAndReprocessedSuccessfullyFalse(String microserviceName);
+
+    // Para ALL
+    List<DltErrorEntity> findByReprocessedSuccessfullyFalse();
+
+
 }

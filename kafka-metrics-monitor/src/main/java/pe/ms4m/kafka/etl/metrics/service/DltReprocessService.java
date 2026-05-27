@@ -8,11 +8,17 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import pe.ms4m.kafka.etl.metrics.dto.ApiResponse;
-import pe.ms4m.kafka.etl.metrics.dto.ReprocessResult;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessError;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
+import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -133,5 +139,103 @@ public class DltReprocessService {
             return ApiResponse.error(errorMsg, "INVALID_DATA");
         }
         return null;
+    }
+
+
+    public ApiResponse<BatchReprocessResult> reprocessDynamic(ReprocessRequestType request) throws JsonProcessingException, ClassNotFoundException {
+
+        List<Long> ids = new ArrayList<>();
+
+        switch (request.getType().toUpperCase()) {
+            case "IDS":
+                if (request.getIds() == null || request.getIds().isEmpty()) {
+                    return ApiResponse.error("IDS list cannot be empty", "INVALID_REQUEST");
+                }
+                ids = request.getIds();
+                break;
+
+            case "TOPIC":
+                if (request.getName() == null || request.getName().isEmpty()) {
+                    return ApiResponse.error("Topic name cannot be empty", "INVALID_REQUEST");
+                }
+                List<DltErrorEntity> topicErrors = dltErrorsRepository
+                        .findByTopicNameAndReprocessedSuccessfullyFalse(request.getName());
+                ids = topicErrors.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                break;
+
+            case "MICROSERVICE":
+                if (request.getName() == null || request.getName().isEmpty()) {
+                    return ApiResponse.error("Microservice name cannot be empty", "INVALID_REQUEST");
+                }
+                List<DltErrorEntity> msErrors = dltErrorsRepository
+                        .findByMicroserviceNameAndReprocessedSuccessfullyFalse(request.getName());
+                ids = msErrors.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                break;
+
+            case "ALL":
+                List<DltErrorEntity> allPending = dltErrorsRepository.findByReprocessedSuccessfullyFalse();
+                ids = allPending.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                break;
+
+            default:
+                return ApiResponse.error("Invalid reprocess type: " + request.getType(),
+                        "INVALID_REQUEST");
+        }
+
+        if (ids.isEmpty()) {
+            return ApiResponse.success(BatchReprocessResult.builder()
+                    .total(0)
+                    .successCount(0)
+                    .failedCount(0)
+                    .successes(new ArrayList<>())
+                    .errors(new ArrayList<>())
+                    .build(), "No pending messages found for the specified criteria");
+        }
+
+        return reprocessBatch(ids);
+    }
+
+    public ApiResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
+
+        List<ReprocessResult> successes = new ArrayList<>();
+        List<ReprocessError> errors = new ArrayList<>();
+
+        for (Long id : ids) {
+            ApiResponse<ReprocessResult> response = reprocess(id);
+
+            if (response.isSuccess()) {
+                successes.add(response.getData());
+            } else {
+                errors.add(ReprocessError.builder()
+                        .dltId(id)
+                        .errorMessage(response.getMessage())
+                        .errorCode(response.getErrorCode())
+                        .build());
+            }
+        }
+
+        BatchReprocessResult result = BatchReprocessResult.builder()
+                .total(ids.size())
+                .successCount(successes.size())
+                .failedCount(errors.size())
+                .successes(successes)
+                .errors(errors)
+                .build();
+
+        if (errors.isEmpty()) {
+            return ApiResponse.success(result, "All messages reprocessed successfully");
+        } else if (successes.isEmpty()) {
+
+            return ApiResponse.<BatchReprocessResult>builder()
+                    .success(false)
+                    .message("All messages failed to reprocess")
+                    .errorCode("BATCH_ALL_FAILED")
+                    .data(result)
+                    .timestamp(System.currentTimeMillis())
+                    .build();
+        } else {
+            return ApiResponse.success(result, String.format("Partial success: %d success, %d failed",
+                    successes.size(), errors.size()));
+        }
     }
 }

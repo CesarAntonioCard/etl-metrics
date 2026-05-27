@@ -1,4 +1,4 @@
-package pe.ms4m.kafka.etl.metrics.dto;
+package pe.ms4m.kafka.etl.metrics.dto.reprocess;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
