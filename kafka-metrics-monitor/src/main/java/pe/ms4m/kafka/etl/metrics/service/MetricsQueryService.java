@@ -395,10 +395,4 @@ public class MetricsQueryService {
                 .collect(Collectors.toList());
     }
 
-    /**
-     * Delete a specific DLT error by ID
-     */
-    public void deleteDltError(Long id) {
-        dltErrorsRepository.deleteById(id);
-    }
 }

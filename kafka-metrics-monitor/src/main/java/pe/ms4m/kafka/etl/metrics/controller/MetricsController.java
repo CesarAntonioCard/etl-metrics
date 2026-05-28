@@ -261,19 +261,4 @@ public class MetricsController {
         return ResponseEntity.ok(ApiDtoResponse.success(list));
     }
 
-    /**
-     * Delete a specific DLT error
-     * DELETE /metrics/dlt/{id}
-     */
-    @Operation(summary = "Delete DLT error",
-            description = "Deletes a DLT error from the database by its ID")
-    @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Success"),
-            @ApiResponse(responseCode = "500", description = "Internal error")
-    })
-    @DeleteMapping("/dlt/{id}")
-    public ResponseEntity<ApiDtoResponse<Void>> deleteDltError(@PathVariable Long id) {
-        metricsQueryService.deleteDltError(id);
-        return ResponseEntity.ok(ApiDtoResponse.success(null, "DLT Error has been deleted successfully"));
-    }
 }
