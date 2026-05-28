@@ -13,32 +13,6 @@
     <packaging>jar</packaging>
     <artifactId>kafka-metrics-publisher</artifactId>
 
-    <repositories>
-        <repository>
-            <id>kafka-metrics-publisher</id>
-            <url>https://pkgs.dev.azure.com/MS4M/6bc688eb-3f58-4fd2-8e3d-fc5c49b9cbb2/_packaging/kafka-metrics-publisher/maven/v1</url>
-            <releases>
-                <enabled>true</enabled>
-            </releases>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
-        </repository>
-    </repositories>
-
-    <distributionManagement>
-        <repository>
-            <id>kafka-metrics-publisher</id>
-            <url>https://pkgs.dev.azure.com/MS4M/6bc688eb-3f58-4fd2-8e3d-fc5c49b9cbb2/_packaging/kafka-metrics-publisher/maven/v1</url>
-            <releases>
-                <enabled>true</enabled>
-            </releases>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
-        </repository>
-    </distributionManagement>
-
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -61,20 +35,6 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
-
     </dependencies>
 
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-deploy-plugin</artifactId>
-                <version>3.1.4</version>
-                <configuration>
-                    <skip>true</skip>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
-    
 </project>
