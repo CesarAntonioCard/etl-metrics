@@ -25,7 +25,7 @@ spring:
     show-sql: false
 
   kafka:
-    bootstrap-servers: ${ENV_KAFKA_HOST}:${ENV_KAFKA_PORT}
+    bootstrap-servers: ${ENV_KAFKA_DEBEZIUM_HOST}:${ENV_KAFKA_DEBEZIUM_PORT}
     consumer:
       group-id: kafka-metrics-monitor-group
 
