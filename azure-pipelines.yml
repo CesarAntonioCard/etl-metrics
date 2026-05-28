@@ -85,7 +85,7 @@ stages:
 
         # Scan container
         - template: java/task-scan-container.yml@templates
-        # Push Docker image (usando el template que ya tiene autenticación)
+        # Push Docker image (using template)
         - template: java/task-container-push.yml@templates
           parameters:
             tags: |
