@@ -56,27 +56,23 @@ stages:
           parameters:
             skip_unit_test: 'true'
 
-        # Build monitor module (generate JAR)
-        - script: |
-            mvn clean package -pl kafka-metrics-monitor -am -DskipTests
-          displayName: 'Package monitor module (create JAR)'
-
-        # Verify JAR exists
-        - script: |
-            echo "Current directory: $(pwd)"
-            ls -la
-            ls -la kafka-metrics-monitor/target/ || echo "target directory not found!"
-          displayName: 'Verify JAR exists'
-
-        # Publish the Kafka Metrics Publisher to Azure Artifacts
+        # Autenticación nativa con Azure Artifacts (Usa el settings.xml global del agente)
         - task: MavenAuthenticate@0
           inputs:
             artifactsFeeds: 'kafka-metrics-publisher'
+
+        # Generar el JAR ejecutable del monitor y sube el Publisher + Padre a Artifacts
         - script: |
-            mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests -Dmaven.deploy.skip=false
-          displayName: 'Deploy Publisher to Azure Artifacts'
+            mvn clean deploy -DskipTests
+          displayName: 'Build project and Deploy Publisher to Azure Artifacts'
           env:
             MAVEN_OPTS: '-Dmaven.wagon.http.ssl.insecure=true'
+
+        # Verificar que el JAR del monitor se generó correctamente para Docker
+        - script: |
+            echo "Current directory: $(pwd)"
+            ls -la kafka-metrics-monitor/target/ || echo "target directory not found!"
+          displayName: 'Verify Monitor JAR exists'
 
         # Build Docker image (manual)
         - script: |
@@ -96,7 +92,6 @@ stages:
             echo "##vso[task.setvariable variable=ImageTag;isOutput=true]ci-$(TIMESTAMP)-$(COMMIT_HASH)"
           name: exportTag
           displayName: "Export Image Tag"
-
 
 # ----------------- QA -----------------
 - stage: QA
