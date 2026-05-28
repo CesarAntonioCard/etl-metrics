@@ -67,6 +67,12 @@ stages:
           displayName: 'Package monitor module (create JAR)'
 
         - script: |
+            echo "Current directory: $(pwd)"
+            ls -la
+            ls -la kafka-metrics-monitor/target/ || echo "target directory not found!"
+          displayName: 'Verify JAR exists'
+
+        - script: |
             mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests
           displayName: 'Build and Publish Publisher to Azure Artifacts'
           env:
