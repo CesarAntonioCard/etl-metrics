@@ -44,5 +44,9 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     // Para ALL
     List<DltErrorEntity> findByReprocessedSuccessfullyFalse();
 
-
+    // All errors regardless of success status (with occurredAt ordering)
+    List<DltErrorEntity> findByTopicNameOrderByOccurredAtDesc(String topicName);
+    List<DltErrorEntity> findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(String microserviceName, String topicName);
+    List<DltErrorEntity> findByMicroserviceNameOrderByOccurredAtDesc(String microserviceName);
+    List<DltErrorEntity> findAllByOrderByOccurredAtDesc();
 }
