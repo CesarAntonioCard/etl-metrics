@@ -56,16 +56,22 @@ stages:
           parameters:
             skip_unit_test: 'true'
 
+
         # Publish the Kafka Metrics Publisher to Azure Artifacts
         - task: MavenAuthenticate@0
           inputs:
             artifactsFeeds: 'kafka-metrics-publisher'
+
+        # Build monitor module
+        - script: |
+            mvn clean compile -pl kafka-metrics-monitor -am
+          displayName: 'Build monitor module'
+
         - script: |
             mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests
           displayName: 'Build and Publish Publisher to Azure Artifacts'
           env:
             MAVEN_OPTS: '-Dmaven.wagon.http.ssl.insecure=true'
-        # End Publish the Kafka Metrics Publisher to Azure Artifacts
 
         #- template: java/task-qa-analysist.yml@templates
         - template: java/task-container-build.yaml@templates
