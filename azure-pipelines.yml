@@ -56,38 +56,41 @@ stages:
           parameters:
             skip_unit_test: 'true'
 
-        # Publish the Kafka Metrics Publisher to Azure Artifacts
-        - task: MavenAuthenticate@0
-          inputs:
-            artifactsFeeds: 'kafka-metrics-publisher'
-
-        # Build monitor module
+        # Build monitor module (generate JAR)
         - script: |
             mvn clean package -pl kafka-metrics-monitor -am -DskipTests
-          displayName: 'Package monitor module (create JAR)'
+          displayName: '📦 Package monitor module (create JAR)'
 
+        # Verify JAR exists
         - script: |
             echo "Current directory: $(pwd)"
             ls -la
             ls -la kafka-metrics-monitor/target/ || echo "target directory not found!"
-          displayName: 'Verify JAR exists'
+          displayName: '🔍 Verify JAR exists'
 
+        # Publish the Kafka Metrics Publisher to Azure Artifacts
+        - task: MavenAuthenticate@0
+          inputs:
+            artifactsFeeds: 'kafka-metrics-publisher'
         - script: |
             mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests
-          displayName: 'Build and Publish Publisher to Azure Artifacts'
+          displayName: '📤 Deploy Publisher to Azure Artifacts'
           env:
             MAVEN_OPTS: '-Dmaven.wagon.http.ssl.insecure=true'
 
-        #- template: java/task-qa-analysist.yml@templates
-        - template: java/task-container-build.yaml@templates
-          parameters:
-            dockerfile: kafka-metrics-monitor/Dockerfile
-            context: .
+        # Build Docker image (manual)
+        - script: |
+            docker build -f kafka-metrics-monitor/Dockerfile -t $(REGISTRY_NAME).azurecr.io/$(IMAGE_NAME):ci-$(TIMESTAMP)-$(COMMIT_HASH) .
+          displayName: '🐳 Build Docker image'
+
+        # Scan container
         - template: java/task-scan-container.yml@templates
-        - template: java/task-container-push.yml@templates
-          parameters:
-            tags: |
-              ci-$(TIMESTAMP)-$(COMMIT_HASH)
+
+        # Push Docker image
+        - script: |
+            docker push $(REGISTRY_NAME).azurecr.io/$(IMAGE_NAME):ci-$(TIMESTAMP)-$(COMMIT_HASH)
+          displayName: '🚀 Push Docker image to ACR'
+
         # Exportar el tag real como variable de salida
         - script: |
             echo "##vso[task.setvariable variable=ImageTag;isOutput=true]ci-$(TIMESTAMP)-$(COMMIT_HASH)"
