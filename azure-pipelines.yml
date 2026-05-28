@@ -35,7 +35,7 @@ variables:
   AZURE_RESOURCE_MANAGER: "Control Sensse Web MS4M Desarrollo v2"
   REGISTRY_NAME: "ms4mcointainerregistrydev"
   RESOURCE_GROUP: "test-aks-devops"
-  IMAGE_NAME: "metrics_backend"
+  IMAGE_NAME: "etl-metrics"
   ACR_LOGIN_SERVER: "$(REGISTRY_NAME).azurecr.io"
   
   group: GLOBAL_SECRETS
