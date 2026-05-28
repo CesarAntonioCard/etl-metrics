@@ -1,0 +1,35 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5436/CSCloudNew
+    name: CSCloudNew
+    username: adminms4m
+    password: R3ZwXZTJMsHqOY_p
+    type: com.zaxxer.hikari.HikariDataSource
+    hikari:
+      pool-name: kafka-metrics-monitor-pool
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      data-source-properties:
+        ApplicationName: kafka-metrics-monitor-local
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    database: POSTGRESQL
+    hibernate:
+      naming:
+        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: localhost:9094,localhost:9095,localhost:9096
+    consumer:
+      group-id: kafka-metrics-monitor-group
+
+  logging:
+    level:
+      pe.ms4m: DEBUG
+      org.springdoc: DEBUG

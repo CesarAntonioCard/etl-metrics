@@ -1646,8 +1646,8 @@
 
     <!-- Script logic -->
     <script>
-        // Check if opened locally via file:// protocol to route API calls directly to localhost:8060
-        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8060/api/metrics' : '/api/metrics';
+        // Check if opened locally via file:// protocol to route API calls directly to localhost:8080
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8080/api/metrics' : '/api/metrics';
 
         // Local cache / state
         let globalMetricsData = null;
