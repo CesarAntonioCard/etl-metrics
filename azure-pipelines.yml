@@ -73,7 +73,7 @@ stages:
           inputs:
             artifactsFeeds: 'kafka-metrics-publisher'
         - script: |
-            mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests
+            mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests -Dmaven.deploy.skip=false
           displayName: 'Deploy Publisher to Azure Artifacts'
           env:
             MAVEN_OPTS: '-Dmaven.wagon.http.ssl.insecure=true'
@@ -97,55 +97,6 @@ stages:
           name: exportTag
           displayName: "Export Image Tag"
 
-  # ----------------- DEV -----------------
-- stage: Dev
-  displayName: "Promote to Dev"
-  dependsOn: BuildAndDeploy
-  condition: succeeded()
-  variables:
-    - group: DEV_AKS   # Variables específicas del entorno Dev
-    - name: ImageTag
-      value: $[ stageDependencies.BuildAndDeploy.BuildAndDeployJob.outputs['exportTag.ImageTag'] ]
-  jobs:
-    - job: PromoteDev
-      pool:
-        vmImage: "ubuntu-latest"
-      steps:
-        - task: AzureCLI@2
-          displayName: "Retag image for Dev"
-          inputs:
-            azureSubscription: "$(AZURE_RESOURCE_MANAGER)"
-            scriptType: bash
-            scriptLocation: inlineScript
-            inlineScript: |
-              echo "IMAGE_TAG: $(ImageTag)"
-
-              if [[ "$(ImageTag)" == "dev-latest" || "$(ImageTag)" == dev-* || "$(ImageTag)" == qa-* ]]; then
-                echo "##[error] El tag '$(ImageTag)' no está permitido como origen." >&2
-                exit 1
-              fi
-
-              NEW_IMAGE_TAG=$(echo "$(ImageTag)" | sed 's/ci/dev/')
-              NEW_IMAGE_TAG_DEV=dev-latest
-
-              echo "NEW_IMAGE_TAG: ${NEW_IMAGE_TAG}"
-
-              az acr import \
-                  --name $(REGISTRY_NAME) \
-                  --source $(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(ImageTag) \
-                  -t $(IMAGE_NAME):${NEW_IMAGE_TAG} \
-                  --force
-
-              echo "Removing existing tag ${NEW_IMAGE_TAG_DEV} if it exists..."
-              az acr repository untag \
-                  --name $(REGISTRY_NAME) \
-                  --image $(IMAGE_NAME):${NEW_IMAGE_TAG_DEV} || true
-
-              az acr import \
-                  --name $(REGISTRY_NAME) \
-                  --source $(ACR_LOGIN_SERVER)/$(IMAGE_NAME):$(ImageTag) \
-                  -t $(IMAGE_NAME):${NEW_IMAGE_TAG_DEV} \
-                  --force
 
 # ----------------- QA -----------------
 - stage: QA
