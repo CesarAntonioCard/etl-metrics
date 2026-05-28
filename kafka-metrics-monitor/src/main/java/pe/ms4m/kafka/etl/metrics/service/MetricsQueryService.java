@@ -363,22 +363,18 @@ public class MetricsQueryService {
     }
 
     /**
-     * Get all pending DLT errors, optionally filtered by topic or microservice
+     * Get all DLT errors, optionally filtered by topic or microservice
      */
-    public List<DltStatusDTO> getPendingDltErrors(String topic, String microservice) {
+    public List<DltStatusDTO> getDltErrors(String topic, String microservice) {
         List<DltErrorEntity> errors;
         if (topic != null && !topic.isEmpty() && microservice != null && !microservice.isEmpty()) {
-            errors = dltErrorsRepository.findByMicroserviceNameAndTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(microservice, topic);
+            errors = dltErrorsRepository.findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(microservice, topic);
         } else if (topic != null && !topic.isEmpty()) {
-            errors = dltErrorsRepository.findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(topic);
+            errors = dltErrorsRepository.findByTopicNameOrderByOccurredAtDesc(topic);
         } else if (microservice != null && !microservice.isEmpty()) {
-            errors = dltErrorsRepository.findByMicroserviceNameAndReprocessedSuccessfullyFalse(microservice);
-            errors = new ArrayList<>(errors); // ensure list is mutable for sorting
-            errors.sort(Comparator.comparing(DltErrorEntity::getOccurredAt).reversed());
+            errors = dltErrorsRepository.findByMicroserviceNameOrderByOccurredAtDesc(microservice);
         } else {
-            errors = dltErrorsRepository.findByReprocessedSuccessfullyFalse();
-            errors = new ArrayList<>(errors); // ensure list is mutable for sorting
-            errors.sort(Comparator.comparing(DltErrorEntity::getOccurredAt).reversed());
+            errors = dltErrorsRepository.findAllByOrderByOccurredAtDesc();
         }
 
         return errors.stream()
@@ -397,5 +393,12 @@ public class MetricsQueryService {
                         .errorMessage(error.getErrorMessage())
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Delete a specific DLT error by ID
+     */
+    public void deleteDltError(Long id) {
+        dltErrorsRepository.deleteById(id);
     }
 }

@@ -245,19 +245,35 @@ public class MetricsController {
     }
 
     /**
-     * Get pending DLT errors
-     * GET /metrics/dlt/pending
+     * Get DLT errors list
+     * GET /metrics/dlt/list
      */
-    @Operation(summary = "Get pending DLT errors",
-            description = "Returns a list of pending DLT errors, optionally filtered by topic or microservice")
+    @Operation(summary = "Get DLT errors list",
+            description = "Returns a list of all DLT errors, optionally filtered by topic or microservice")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Success")
     })
-    @GetMapping("/dlt/pending")
-    public ResponseEntity<ApiDtoResponse<List<DltStatusDTO>>> getPendingDltErrors(
+    @GetMapping("/dlt/list")
+    public ResponseEntity<ApiDtoResponse<List<DltStatusDTO>>> getDltErrors(
             @RequestParam(required = false) String topic,
             @RequestParam(required = false) String microservice) {
-        List<DltStatusDTO> pending = metricsQueryService.getPendingDltErrors(topic, microservice);
-        return ResponseEntity.ok(ApiDtoResponse.success(pending));
+        List<DltStatusDTO> list = metricsQueryService.getDltErrors(topic, microservice);
+        return ResponseEntity.ok(ApiDtoResponse.success(list));
+    }
+
+    /**
+     * Delete a specific DLT error
+     * DELETE /metrics/dlt/{id}
+     */
+    @Operation(summary = "Delete DLT error",
+            description = "Deletes a DLT error from the database by its ID")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Success"),
+            @ApiResponse(responseCode = "500", description = "Internal error")
+    })
+    @DeleteMapping("/dlt/{id}")
+    public ResponseEntity<ApiDtoResponse<Void>> deleteDltError(@PathVariable Long id) {
+        metricsQueryService.deleteDltError(id);
+        return ResponseEntity.ok(ApiDtoResponse.success(null, "DLT Error has been deleted successfully"));
     }
 }

@@ -8,8 +8,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Vanilla CSS Custom Design -->
@@ -61,6 +59,7 @@
             padding: 24px 16px;
             flex-shrink: 0;
             z-index: 10;
+            transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), padding 0.3s ease;
         }
 
         .sidebar-brand {
@@ -69,11 +68,13 @@
             gap: 12px;
             padding: 8px 12px;
             margin-bottom: 32px;
+            transition: padding 0.3s ease, justify-content 0.3s ease;
         }
 
         .sidebar-brand i {
             color: var(--primary);
             filter: drop-shadow(0 0 8px var(--primary-glow));
+            flex-shrink: 0;
         }
 
         .sidebar-brand h1 {
@@ -83,6 +84,9 @@
             background: linear-gradient(135deg, #60a5fa, #3b82f6);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
+            opacity: 1;
+            transition: opacity 0.15s ease;
+            white-space: nowrap;
         }
 
         .menu-list {
@@ -123,6 +127,7 @@
             width: 20px;
             height: 20px;
             transition: transform 0.2s ease;
+            flex-shrink: 0;
         }
 
         .menu-item.active i {
@@ -130,10 +135,56 @@
             filter: drop-shadow(0 0 4px var(--primary-glow));
         }
 
+        .menu-item span {
+            opacity: 1;
+            transition: opacity 0.15s ease;
+            white-space: nowrap;
+        }
+
         .sidebar-footer {
             border-top: 1px solid var(--border-color);
             padding-top: 20px;
             margin-top: auto;
+        }
+
+        .sidebar-footer button span {
+            opacity: 1;
+            transition: opacity 0.15s ease;
+            white-space: nowrap;
+        }
+
+        /* Collapsed Sidebar Styles */
+        body.sidebar-collapsed .sidebar {
+            width: 76px;
+            padding: 24px 12px;
+        }
+
+        body.sidebar-collapsed .sidebar-brand {
+            padding: 8px 0;
+            justify-content: center;
+        }
+
+        body.sidebar-collapsed .sidebar-brand h1,
+        body.sidebar-collapsed .menu-item span,
+        body.sidebar-collapsed .sidebar-footer button span {
+            opacity: 0;
+            width: 0;
+            height: 0;
+            pointer-events: none;
+            overflow: hidden;
+            display: none;
+        }
+
+        body.sidebar-collapsed .menu-item {
+            justify-content: center;
+            padding: 12px;
+            gap: 0;
+        }
+
+        body.sidebar-collapsed .sidebar-footer button {
+            padding: 10px;
+            justify-content: center;
+            gap: 0;
         }
 
         /* Main Content Panel */
@@ -162,7 +213,7 @@
         .header-title {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 8px;
         }
 
         .header-title h2 {
@@ -184,7 +235,7 @@
             color: var(--text-muted);
             background: rgba(255, 255, 255, 0.03);
             border: 1px solid var(--border-color);
-            padding: 6px 12px;
+            padding: 6px 16px;
             border-radius: 20px;
         }
 
@@ -195,6 +246,7 @@
             border-radius: 50%;
             box-shadow: 0 0 8px var(--success);
             animation: pulse-glow 2s infinite;
+            transition: all 0.3s ease;
         }
 
         @keyframes pulse-glow {
@@ -212,25 +264,49 @@
             }
         }
 
+        @keyframes pulse-glow-warning {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+            }
+            70% {
+                transform: scale(1);
+                box-shadow: 0 0 0 6px rgba(245, 158, 11, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+            }
+        }
+
         /* View Content Wrappers */
         .content-body {
             flex-grow: 1;
-            padding: 32px;
-            overflow-y: auto;
+            padding: 24px 32px;
+            overflow: hidden;
             display: flex;
             flex-direction: column;
-            gap: 32px;
+            gap: 24px;
+            height: calc(100vh - 70px);
         }
 
         .view-pane {
             display: none;
             flex-direction: column;
-            gap: 32px;
+            gap: 24px;
+            height: 100%;
+            width: 100%;
             animation: fade-in 0.3s ease;
+            min-height: 0;
         }
 
         .view-pane.active {
             display: flex;
+        }
+
+        #view-dashboard, #view-microservices {
+            overflow-y: auto;
+            padding-right: 4px;
         }
 
         @keyframes fade-in {
@@ -244,30 +320,82 @@
             }
         }
 
-        /* Generic CSS Grid & Responsive Layouts */
+        /* Redesigned Overview Layout: Balanced 2x2 grid (6-columns each) + 2 columns bottom */
+        .overview-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+        }
+
+        .overview-bottom-grid {
+            display: grid;
+            grid-template-columns: 1fr 1.2fr;
+            gap: 24px;
+            align-items: start;
+        }
+
         .stats-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 20px;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 24px;
+        }
+
+        .dlt-stat-card {
+            padding: 16px 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-height: 100px;
+        }
+
+        .dlt-stat-card .card-header {
+            margin-bottom: 4px;
+            font-size: 0.72rem;
+        }
+
+        .dlt-stat-card .card-value {
+            font-size: 1.8rem;
+            margin-bottom: 0;
+            line-height: 1.2;
+        }
+
+        @media (max-width: 1024px) {
+            .overview-grid {
+                grid-template-columns: 1fr;
+            }
+            .overview-bottom-grid {
+                grid-template-columns: 1fr;
+            }
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 640px) {
+            .stats-grid {
+                grid-template-columns: 1fr;
+            }
         }
 
         /* Glassmorphic Stat Cards */
         .card {
-            background-color: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 24px;
-            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.2);
-            backdrop-filter: blur(8px);
+            background: linear-gradient(145deg, rgba(30, 41, 59, 0.45), rgba(15, 23, 42, 0.65));
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 26px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
             position: relative;
             overflow: hidden;
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
         }
 
         .card:hover {
-            transform: translateY(-4px);
-            border-color: rgba(255, 255, 255, 0.15);
-            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+            transform: translateY(-5px);
+            border-color: rgba(255, 255, 255, 0.18);
+            box-shadow: 0 15px 45px rgba(0, 0, 0, 0.5), 
+                        inset 0 0 15px rgba(255, 255, 255, 0.02);
         }
 
         .card::before {
@@ -276,34 +404,104 @@
             top: 0;
             left: 0;
             width: 100%;
-            height: 3px;
+            height: 4px;
             background: transparent;
+            z-index: 2;
         }
 
-        .card-primary::before { background: linear-gradient(90deg, var(--primary), transparent); }
-        .card-success::before { background: linear-gradient(90deg, var(--success), transparent); }
-        .card-warning::before { background: linear-gradient(90deg, var(--warning), transparent); }
-        .card-danger::before { background: linear-gradient(90deg, var(--danger), transparent); }
+        .card-primary::before {
+            background: linear-gradient(90deg, var(--primary), #60a5fa);
+            box-shadow: 0 1px 10px var(--primary-glow);
+        }
+        .card-success::before {
+            background: linear-gradient(90deg, var(--success), #34d399);
+            box-shadow: 0 1px 10px var(--success-glow);
+        }
+        .card-warning::before {
+            background: linear-gradient(90deg, var(--warning), #fbbf24);
+            box-shadow: 0 1px 10px var(--warning-glow);
+        }
+        .card-danger::before {
+            background: linear-gradient(90deg, var(--danger), #f87171);
+            box-shadow: 0 1px 10px var(--danger-glow);
+        }
+
+        .card-glow-success {
+            box-shadow: 0 8px 32px rgba(16, 185, 129, 0.06);
+        }
+        .card-glow-success:hover {
+            border-color: rgba(16, 185, 129, 0.3);
+            box-shadow: 0 15px 45px rgba(16, 185, 129, 0.15);
+        }
+        .card-glow-danger {
+            box-shadow: 0 8px 32px rgba(239, 68, 68, 0.06);
+        }
+        .card-glow-danger:hover {
+            border-color: rgba(239, 68, 68, 0.3);
+            box-shadow: 0 15px 45px rgba(239, 68, 68, 0.15);
+        }
 
         .card-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
             color: var(--text-muted);
-            font-size: 0.875rem;
-            font-weight: 600;
-            margin-bottom: 12px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 14px;
         }
 
         .card-header i {
-            opacity: 0.8;
+            opacity: 0.9;
         }
 
         .card-value {
-            font-size: 2rem;
+            font-size: 2.6rem;
             font-weight: 800;
-            margin-bottom: 8px;
-            letter-spacing: -0.5px;
+            margin-bottom: 6px;
+            letter-spacing: -1px;
+            background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            display: inline-block;
+        }
+
+        .card-value-danger {
+            background: linear-gradient(180deg, #ff8a8a 0%, #ef4444 100%) !important;
+            -webkit-background-clip: text !important;
+            -webkit-text-fill-color: transparent !important;
+        }
+
+        /* Accent badges inside cards */
+        .success-rate-badge {
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: #34d399;
+            background-color: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.25);
+            padding: 4px 10px;
+            border-radius: 20px;
+            box-shadow: 0 0 10px rgba(16, 185, 129, 0.15);
+            display: inline-flex;
+            align-items: center;
+            vertical-align: middle;
+            margin-left: 8px;
+        }
+
+        .dlt-reprocessed-badge {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            background-color: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            padding: 4px 10px;
+            border-radius: 12px;
+            display: inline-flex;
+            align-items: center;
+            vertical-align: middle;
+            margin-left: 8px;
         }
 
         .card-subtext {
@@ -312,44 +510,40 @@
             display: flex;
             align-items: center;
             gap: 4px;
+            line-height: 1.4;
         }
 
-        /* Charts Layout */
-        .charts-row {
-            display: grid;
-            grid-template-columns: 2fr 1fr;
-            gap: 24px;
-        }
-
-        @media (max-width: 1024px) {
-            .charts-row {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        .chart-card {
-            background-color: var(--bg-card);
-            border: 1px solid var(--border-color);
-            border-radius: 12px;
-            padding: 24px;
-            backdrop-filter: blur(8px);
+        .overview-card {
             display: flex;
             flex-direction: column;
-            height: 380px;
+            justify-content: space-between;
+            min-height: 190px;
         }
 
-        .chart-card h3 {
-            font-size: 1rem;
-            font-weight: 600;
-            margin-bottom: 20px;
-            color: var(--text-main);
+        .card-details-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid rgba(255, 255, 255, 0.05);
         }
 
-        .chart-container {
-            position: relative;
-            flex-grow: 1;
-            width: 100%;
-            height: 100%;
+        .card-detail-item {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .card-detail-label {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+        }
+
+        .card-detail-value {
+            font-size: 0.95rem;
+            font-weight: 700;
         }
 
         /* Microservices Grid & Detailed Cards */
@@ -447,7 +641,156 @@
         }
 
         .progress-bar-success { background-color: var(--success); }
+        .progress-bar-warning { background-color: var(--warning); }
         .progress-bar-danger { background-color: var(--danger); }
+        .progress-bar-primary { background-color: var(--primary); }
+
+        /* Health Checklist styles */
+        .health-panel {
+            background: linear-gradient(145deg, rgba(30, 41, 59, 0.45), rgba(15, 23, 42, 0.65));
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+
+        .health-panel h3 {
+            font-size: 1rem;
+            font-weight: 700;
+            color: white;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            padding-bottom: 12px;
+        }
+
+        .health-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 12px;
+            max-height: 240px;
+            overflow-y: auto;
+            padding-right: 6px;
+        }
+
+        .health-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 14px;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            transition: all 0.2s ease;
+        }
+
+        .health-item:hover {
+            background: rgba(255, 255, 255, 0.04);
+            border-color: rgba(255, 255, 255, 0.1);
+            transform: translateY(-2px);
+        }
+
+        .health-item-name {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .health-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+        }
+
+        .health-dot-green {
+            background-color: var(--success);
+            box-shadow: 0 0 6px var(--success);
+        }
+
+        .health-dot-red {
+            background-color: var(--danger);
+            box-shadow: 0 0 6px var(--danger);
+            animation: pulse-glow-danger 1.5s infinite;
+        }
+
+        /* Action Log Terminal style */
+        .terminal-panel {
+            background: linear-gradient(145deg, #090e1a, #040711);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            height: 250px;
+            box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.8), 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+
+        .terminal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            font-weight: 700;
+            color: var(--text-muted);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            padding-bottom: 10px;
+        }
+
+        .terminal-box {
+            flex-grow: 1;
+            overflow-y: auto;
+            font-family: 'Fira Code', 'Courier New', monospace;
+            font-size: 0.8rem;
+            color: #34d399;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding-right: 6px;
+        }
+
+        .terminal-line {
+            line-height: 1.4;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .terminal-line .timestamp {
+            color: var(--text-muted);
+            margin-right: 8px;
+        }
+
+        /* Scrollbar styling */
+        .terminal-box::-webkit-scrollbar,
+        .health-list::-webkit-scrollbar,
+        .table-wrapper::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .terminal-box::-webkit-scrollbar-track,
+        .health-list::-webkit-scrollbar-track,
+        .table-wrapper::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 3px;
+        }
+        .terminal-box::-webkit-scrollbar-thumb,
+        .health-list::-webkit-scrollbar-thumb,
+        .table-wrapper::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+        }
+        .terminal-box::-webkit-scrollbar-thumb:hover,
+        .health-list::-webkit-scrollbar-thumb:hover,
+        .table-wrapper::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
 
         /* Premium Buttons */
         .btn {
@@ -466,12 +809,17 @@
             outline: none;
         }
 
+        .btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
         .btn-primary {
             background-color: var(--primary);
             color: white;
         }
 
-        .btn-primary:hover {
+        .btn-primary:hover:not(:disabled) {
             background-color: #2563eb;
             box-shadow: 0 0 15px var(--primary-glow);
         }
@@ -482,7 +830,7 @@
             color: var(--text-main);
         }
 
-        .btn-secondary:hover {
+        .btn-secondary:hover:not(:disabled) {
             background-color: rgba(255, 255, 255, 0.08);
             border-color: var(--text-muted);
         }
@@ -493,7 +841,7 @@
             color: #ef4444;
         }
 
-        .btn-danger:hover {
+        .btn-danger:hover:not(:disabled) {
             background-color: var(--danger);
             color: white;
             box-shadow: 0 0 15px var(--danger-glow);
@@ -502,6 +850,11 @@
         .btn-sm {
             padding: 6px 12px;
             font-size: 0.75rem;
+            border-radius: 6px;
+        }
+
+        .btn-icon-only {
+            padding: 8px;
             border-radius: 6px;
         }
 
@@ -517,6 +870,10 @@
             border-radius: 12px;
             overflow: hidden;
             box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1;
+            min-height: 0;
         }
 
         .table-controls {
@@ -530,42 +887,56 @@
             gap: 16px;
         }
 
-        .table-search {
-            position: relative;
-            width: 320px;
+        /* Restructured flex search groups to fix overlay overlaps */
+        .search-group {
+            display: flex;
+            align-items: center;
+            background-color: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            overflow: hidden;
+            width: 300px;
+            transition: border-color 0.2s, box-shadow 0.2s;
         }
 
-        .table-search i {
-            position: absolute;
-            left: 12px;
-            top: 50%;
-            transform: translateY(-50%);
+        .search-group:focus-within {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px var(--primary-glow);
+        }
+
+        .search-group-icon {
+            padding: 8px 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
             color: var(--text-muted);
+            background-color: rgba(255, 255, 255, 0.02);
+            border-right: 1px solid var(--border-color);
+            flex-shrink: 0;
+        }
+
+        .search-group-icon i {
             width: 16px;
             height: 16px;
         }
 
-        .table-search input {
-            width: 100%;
-            background-color: rgba(255, 255, 255, 0.04);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            padding: 8px 12px 8px 36px;
+        .search-group input {
+            flex-grow: 1;
+            border: none;
+            background: transparent;
+            padding: 8px 12px;
             color: var(--text-main);
             outline: none;
             font-size: 0.9rem;
-            transition: all 0.2s ease;
-        }
-
-        .table-search input:focus {
-            border-color: var(--primary);
-            background-color: rgba(255, 255, 255, 0.06);
-            box-shadow: 0 0 0 3px var(--primary-glow);
+            width: 100%;
         }
 
         .table-wrapper {
             overflow-x: auto;
+            overflow-y: auto;
             width: 100%;
+            flex-grow: 1;
+            min-height: 0;
         }
 
         table {
@@ -576,7 +947,7 @@
         }
 
         th {
-            background-color: rgba(255, 255, 255, 0.02);
+            background-color: #151e33;
             color: var(--text-muted);
             font-weight: 600;
             padding: 14px 20px;
@@ -584,6 +955,9 @@
             text-transform: uppercase;
             font-size: 0.75rem;
             letter-spacing: 0.5px;
+            position: sticky;
+            top: 0;
+            z-index: 3;
         }
 
         td {
@@ -641,6 +1015,54 @@
             opacity: 1;
         }
 
+        /* DLT Status badges */
+        .badge-status {
+            font-size: 0.72rem;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid transparent;
+        }
+
+        .badge-status-pending {
+            background-color: rgba(245, 158, 11, 0.1);
+            color: var(--warning);
+            border-color: rgba(245, 158, 11, 0.2);
+        }
+
+        .badge-status-success {
+            background-color: rgba(16, 185, 129, 0.1);
+            color: var(--success);
+            border-color: rgba(16, 185, 129, 0.2);
+        }
+
+        .badge-status-failed {
+            background-color: rgba(239, 68, 68, 0.1);
+            color: var(--danger);
+            border-color: rgba(239, 68, 68, 0.2);
+        }
+
+        .badge-retry-warn {
+            background-color: #ef4444;
+            color: white;
+            font-size: 0.7rem;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-weight: 700;
+            margin-left: 6px;
+            box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
+            animation: pulse-glow-danger 1.5s infinite;
+        }
+
+        @keyframes pulse-glow-danger {
+            0% { transform: scale(1); opacity: 0.9; }
+            50% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(1); opacity: 0.9; }
+        }
+
         /* DLT Terminal specific row details expansion */
         .expanded-row-details {
             background-color: rgba(0, 0, 0, 0.3) !important;
@@ -655,7 +1077,7 @@
 
         .details-grid {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
             gap: 20px;
         }
 
@@ -726,6 +1148,9 @@
             font-family: 'Fira Code', monospace;
             font-size: 0.8rem;
             color: #fca5a5;
+            white-space: pre-wrap;
+            word-break: break-all;
+            word-wrap: break-word;
         }
 
         /* Floating Toasts */
@@ -807,28 +1232,60 @@
         .dlt-bulk-actions {
             display: none;
             align-items: center;
-            gap: 12px;
+            gap: 8px;
             animation: slide-up 0.2s ease;
         }
 
         .selected-count-badge {
             background-color: var(--primary);
             color: white;
-            padding: 2px 8px;
+            padding: 4px 8px;
             border-radius: 12px;
             font-size: 0.75rem;
             font-weight: 700;
+            margin-right: 8px;
         }
 
-        @keyframes slide-up {
-            from {
-                opacity: 0;
-                transform: translateY(4px);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
+        /* Custom confirmation modal styling */
+        .confirm-modal-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(4, 6, 12, 0.75);
+            backdrop-filter: blur(6px);
+            z-index: 10000;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .confirm-modal-box {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 28px;
+            max-width: 460px;
+            width: 90%;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            transform: scale(0.92);
+            transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .confirm-modal-icon-container {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
         }
     </style>
 </head>
@@ -871,7 +1328,7 @@
         <div class="sidebar-footer">
             <button class="btn btn-danger btn-sm" style="width: 100%" id="btn-global-reset">
                 <i data-lucide="trash-2"></i>
-                Resetear Métricas
+                <span>Resetear Métricas</span>
             </button>
         </div>
     </aside>
@@ -881,11 +1338,16 @@
         <!-- Top Header -->
         <header class="header">
             <div class="header-title">
-                <h2 id="page-view-title">Resumen Global</h2>
+                <button class="btn btn-secondary btn-icon-only" id="btn-toggle-sidebar" style="border: none; background: transparent; padding: 4px;" title="Contraer/Expandir Menú">
+                    <i data-lucide="menu" style="width: 20px; height: 20px; color: var(--text-main);"></i>
+                </button>
+                <h2 id="page-view-title" style="margin-left: 8px;">Resumen Global</h2>
             </div>
             <div class="header-controls">
                 <div class="refresh-status">
                     <div class="pulse-indicator"></div>
+                    <span id="txt-status-text" style="font-weight: 700; margin-right: 6px; font-size: 0.8rem; color: var(--success); transition: color 0.3s ease;">SUCCESS</span>
+                    <span style="color: var(--border-color); margin: 0 4px;">|</span>
                     <span id="txt-last-update">Actualizado: --:--:--</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -906,78 +1368,118 @@
         <!-- View Scroll Area -->
         <div class="content-body">
 
-            <!-- 1. DASHBOARD VIEW -->
+            <!-- 1. DASHBOARD VIEW (Redesigned symmetric overview layout) -->
             <div id="view-dashboard" class="view-pane active">
-                <!-- Summary Cards Grid -->
-                <div class="stats-grid">
-                    <div class="card card-primary">
-                        <div class="card-header">
-                            <span>MENSAJES RECIBIDOS</span>
-                            <i data-lucide="arrow-down-left"></i>
+                
+                <!-- Top: Balanced 2x2 Grid (Each card is 50% width / occupies 6 columns) -->
+                <div class="overview-grid">
+                    
+                    <!-- Card 1: Received Traffic -->
+                    <div class="card card-primary overview-card">
+                        <div>
+                            <div class="card-header">
+                                <span>INGRESADOS A KAFKA (TRAFFIC IN)</span>
+                                <i data-lucide="arrow-down-left" style="color: var(--primary);"></i>
+                            </div>
+                            <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
+                                <span class="card-value" id="val-total-received">0</span>
+                                <span class="ms-badge" id="lbl-traffic-badge" style="font-size: 0.72rem; padding: 4px 8px; background-color: rgba(59, 130, 246, 0.15); border-color: rgba(59, 130, 246, 0.3); color: var(--primary);">MONITOREANDO</span>
+                            </div>
                         </div>
-                        <div class="card-value" id="val-total-received">0</div>
-                        <div class="card-subtext">Cómputo acumulado global</div>
-                    </div>
-                    <div class="card card-success">
-                        <div class="card-header">
-                            <span>PROCESADOS CON ÉXITO</span>
-                            <i data-lucide="check-circle-2"></i>
+                        <div>
+                            <p class="card-subtext" style="margin-bottom: 10px;">Volumen total de mensajes inyectados por los microservicios en Kafka.</p>
+                            <div class="progress-bar-container">
+                                <div class="progress-bar-fill progress-bar-primary" style="width: 100%; opacity: 0.5;"></div>
+                            </div>
                         </div>
-                        <div class="card-value" id="val-total-success">0</div>
-                        <div class="card-subtext" id="lbl-success-percent">0% del total</div>
                     </div>
-                    <div class="card card-warning">
-                        <div class="card-header">
-                            <span>PENDIENTES / EN VUELO</span>
-                            <i data-lucide="clock"></i>
+
+                    <!-- Card 2: Processed Successfully -->
+                    <div class="card card-success card-glow-success overview-card">
+                        <div>
+                            <div class="card-header">
+                                <span>PROCESAMIENTO EXITOSO (SUCCESS RATE)</span>
+                                <i data-lucide="check-circle-2" style="color: var(--success);"></i>
+                            </div>
+                            <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
+                                <span class="card-value" id="val-total-success">0</span>
+                                <span class="success-rate-badge" id="lbl-success-percent-badge">0.0%</span>
+                            </div>
                         </div>
-                        <div class="card-value" id="val-total-pending">0</div>
-                        <div class="card-subtext">Porcentaje de enrutamiento</div>
-                    </div>
-                    <div class="card card-danger">
-                        <div class="card-header">
-                            <span>ERRORES DLT PENDIENTES</span>
-                            <i data-lucide="alert-triangle"></i>
+                        <div>
+                            <p class="card-subtext" id="lbl-success-percent" style="margin-bottom: 10px;">0% del tráfico total procesado con éxito.</p>
+                            <div class="progress-bar-container">
+                                <div class="progress-bar-fill progress-bar-success" id="pb-success-rate" style="width: 0%"></div>
+                            </div>
                         </div>
-                        <div class="card-value" id="val-total-dlt">0</div>
-                        <div class="card-subtext" id="lbl-dlt-reprocessed">Reprocesados con éxito: 0</div>
                     </div>
+
+                    <!-- Card 3: Pending / In Flight -->
+                    <div class="card card-warning overview-card">
+                        <div>
+                            <div class="card-header">
+                                <span>MENSAJES EN COLA / EN TRÁNSITO</span>
+                                <i data-lucide="clock" style="color: var(--warning);"></i>
+                            </div>
+                            <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
+                                <span class="card-value" id="val-total-pending">0</span>
+                            </div>
+                        </div>
+                        <div>
+                            <p class="card-subtext" style="margin-bottom: 10px;">Mensajes recibidos que están pendientes de confirmación en topics.</p>
+                            <div class="progress-bar-container">
+                                <div class="progress-bar-fill progress-bar-warning" id="pb-pending-rate" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Card 4: DLT errors -->
+                    <div class="card card-danger card-glow-danger overview-card">
+                        <div>
+                            <div class="card-header">
+                                <span>COLA DE ERRORES DLT (DLT STATS)</span>
+                                <i data-lucide="alert-triangle" style="color: var(--danger);"></i>
+                            </div>
+                            <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
+                                <span class="card-value card-value-danger" id="val-total-dlt">0</span>
+                                <span class="dlt-reprocessed-badge" id="val-dlt-reprocessed">0 rep.</span>
+                            </div>
+                        </div>
+                        <div>
+                            <div style="display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 10px;">
+                                <span id="lbl-dlt-subtext">Cargando errores DLT...</span>
+                                <span style="color: var(--text-muted);">Histórico: <strong id="lbl-dlt-historic">0</strong> | Topics: <strong id="lbl-dlt-topics">0</strong></span>
+                            </div>
+                            <div class="progress-bar-container">
+                                <div class="progress-bar-fill progress-bar-danger" id="pb-dlt-rate" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+
                 </div>
 
-                <!-- Secondary counts -->
-                <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
-                    <div class="card" style="padding: 16px;">
-                        <div class="card-header" style="margin-bottom: 4px;">Tasa de Éxito Global</div>
-                        <div class="card-value" style="font-size: 1.5rem;" id="val-success-rate">0.0%</div>
+                <!-- Bottom: Health Status Checklist & Live Action Logs (Grid structure) -->
+                <div class="overview-bottom-grid">
+                    
+                    <!-- Panel: Microservice Health status checklist -->
+                    <div class="health-panel">
+                        <h3>Salud de Microservicios</h3>
+                        <div class="health-list" id="container-health-checklist">
+                            <!-- Injected dynamically by JS -->
+                        </div>
                     </div>
-                    <div class="card" style="padding: 16px;">
-                        <div class="card-header" style="margin-bottom: 4px;">Microservicios Activos</div>
-                        <div class="card-value" style="font-size: 1.5rem;" id="val-active-ms">0</div>
-                    </div>
-                    <div class="card" style="padding: 16px;">
-                        <div class="card-header" style="margin-bottom: 4px;">Topics con Tránsito</div>
-                        <div class="card-value" style="font-size: 1.5rem;" id="val-active-topics">0</div>
-                    </div>
-                    <div class="card" style="padding: 16px;">
-                        <div class="card-header" style="margin-bottom: 4px;">Topics con Errores DLT</div>
-                        <div class="card-value" style="font-size: 1.5rem;" id="val-dlt-topics">0</div>
-                    </div>
-                </div>
 
-                <!-- Charts row -->
-                <div class="charts-row">
-                    <div class="chart-card">
-                        <h3>Tránsito de Mensajes por Microservicio</h3>
-                        <div class="chart-container">
-                            <canvas id="chart-ms-traffic"></canvas>
+                    <!-- Panel: Action log terminal widget -->
+                    <div class="terminal-panel">
+                        <div class="terminal-header">
+                            <span>Terminal de Actividades</span>
+                            <i data-lucide="terminal" style="width: 14px; height: 14px;"></i>
+                        </div>
+                        <div class="terminal-box" id="container-terminal-logs">
+                            <div class="terminal-line"><span class="timestamp">[--:--:--]</span>Monitoreo inicializado.</div>
                         </div>
                     </div>
-                    <div class="chart-card">
-                        <h3>Tasa General de Tráfico</h3>
-                        <div class="chart-container">
-                            <canvas id="chart-overall-success"></canvas>
-                        </div>
-                    </div>
+
                 </div>
             </div>
 
@@ -992,8 +1494,11 @@
             <div id="view-topics" class="view-pane">
                 <div class="table-card">
                     <div class="table-controls">
-                        <div class="table-search">
-                            <i data-lucide="search"></i>
+                        <!-- Redesigned Search group with separated icon column prefix -->
+                        <div class="search-group">
+                            <div class="search-group-icon">
+                                <i data-lucide="search"></i>
+                            </div>
                             <input type="text" placeholder="Filtrar temas..." id="input-search-topics">
                         </div>
                         <div style="color: var(--text-muted); font-size: 0.85rem;" id="lbl-topics-summary">
@@ -1024,12 +1529,35 @@
 
             <!-- 4. DLT CONSOLE VIEW -->
             <div id="view-dlt" class="view-pane">
+                <!-- Summary of DLT status metrics -->
+                <div class="stats-grid">
+                    <div class="card card-warning dlt-stat-card">
+                        <div class="card-header">DLTs PENDIENTES</div>
+                        <div class="card-value" style="color: var(--warning);" id="lbl-dlt-stat-pending">0</div>
+                    </div>
+                    <div class="card card-success dlt-stat-card">
+                        <div class="card-header">REPROCESADOS CON ÉXITO</div>
+                        <div class="card-value" style="color: var(--success);" id="lbl-dlt-stat-success">0</div>
+                    </div>
+                    <div class="card card-danger dlt-stat-card">
+                        <div class="card-header">FALLIDOS PERSISTENTES</div>
+                        <div class="card-value card-value-danger" id="lbl-dlt-stat-failed">0</div>
+                    </div>
+                    <div class="card card-primary dlt-stat-card">
+                        <div class="card-header">TOTAL HISTÓRICO DLT</div>
+                        <div class="card-value" style="color: var(--primary);" id="lbl-dlt-stat-total">0</div>
+                    </div>
+                </div>
+
                 <div class="table-card">
                     <div class="table-controls">
-                        <div style="display: flex; gap: 12px; align-items: center;">
-                            <div class="table-search" style="width: 250px;">
-                                <i data-lucide="search"></i>
-                                <input type="text" placeholder="Buscar por ID, Mensaje..." id="input-search-dlt">
+                        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                            <!-- Redesigned Search group with separated icon column prefix -->
+                            <div class="search-group">
+                                <div class="search-group-icon">
+                                    <i data-lucide="search"></i>
+                                </div>
+                                <input type="text" placeholder="Buscar ID, mensaje, payload..." id="input-search-dlt">
                             </div>
                             <select id="select-filter-dlt-ms" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
                                 <option value="">Todos los Microservicios</option>
@@ -1037,13 +1565,25 @@
                             <select id="select-filter-dlt-topic" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
                                 <option value="">Todos los Topics</option>
                             </select>
+                            <select id="select-filter-dlt-status" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
+                                <option value="">Todos los Estados</option>
+                                <option value="PENDING">PENDING</option>
+                                <option value="SUCCESS">SUCCESS</option>
+                                <option value="FAILED">FAILED</option>
+                            </select>
                         </div>
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <!-- Bulk actions -->
                             <div class="dlt-bulk-actions" id="bar-dlt-bulk">
                                 <span class="selected-count-badge" id="lbl-selected-count">0 seleccionados</span>
-                                <button class="btn btn-primary btn-sm" id="btn-reprocess-selected">
-                                    <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar Seleccionados
+                                <button class="btn btn-primary btn-sm" id="btn-reprocess-selected" title="Volver a enviar mensajes seleccionados">
+                                    <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar
+                                </button>
+                                <button class="btn btn-secondary btn-sm" id="btn-export-json" title="Exportar seleccionados a archivo JSON">
+                                    <i data-lucide="download" style="width: 14px; height: 14px;"></i> JSON
+                                </button>
+                                <button class="btn btn-secondary btn-sm" id="btn-export-csv" title="Exportar seleccionados a archivo CSV">
+                                    <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> CSV
                                 </button>
                             </div>
                             <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
@@ -1067,7 +1607,7 @@
                                     <th>ControlSense ID</th>
                                     <th>Tipo de Error</th>
                                     <th>Intentos</th>
-                                    <th>Última respuesta</th>
+                                    <th>Estado</th>
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
@@ -1085,6 +1625,25 @@
     <!-- Floating Toast Notifications Wrapper -->
     <div class="toast-container" id="toast-wrapper"></div>
 
+    <!-- Custom Premium Confirmation Modal Backdrop -->
+    <div class="confirm-modal-overlay" id="custom-confirm-modal">
+        <div class="confirm-modal-box" id="confirm-modal-box">
+            <div style="display: flex; align-items: flex-start; gap: 16px;">
+                <div class="confirm-modal-icon-container" id="confirm-modal-icon-bg">
+                    <i id="confirm-modal-icon" data-lucide="help-circle"></i>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1;">
+                    <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
+                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
+                </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">
+                <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel">Cancelar</button>
+                <button class="btn btn-primary btn-sm" id="btn-confirm-action">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Script logic -->
     <script>
         // Check if opened locally via file:// protocol to route API calls directly to localhost:8060
@@ -1093,12 +1652,16 @@
         // Local cache / state
         let globalMetricsData = null;
         let topicsData = [];
-        let pendingDltData = [];
+        let dltData = [];
         let refreshIntervalId = null;
 
-        // Chart.js references
-        let msTrafficChart = null;
-        let overallSuccessChart = null;
+        // Activity detection state
+        let lastTotalReceived = null;
+
+        // UI Persistence states across refreshes
+        let expandedDltIds = new Set();
+        let selectedDltIds = new Set();
+        let actionLogs = [];
 
         // Initial loading sequence
         document.addEventListener('DOMContentLoaded', () => {
@@ -1106,6 +1669,8 @@
             initTabNavigation();
             initControlListeners();
             setupAutoRefresh();
+            restoreSidebarState();
+            logAction('Monitoreo inicializado.');
             loadAllData();
         });
 
@@ -1126,24 +1691,92 @@
                     const activePane = document.getElementById(targetId);
                     activePane.classList.add('active');
 
-                    // Set header title
                     const tabText = item.querySelector('span').textContent;
                     pageViewTitle.textContent = tabText;
-
-                    // Trigger charts update if switching back to dashboard
-                    if (targetId === 'view-dashboard') {
-                        setTimeout(updateCharts, 50);
-                    }
                 });
+            });
+        }
+
+        // Sidebar collapse state restoration
+        function restoreSidebarState() {
+            if (localStorage.getItem('sidebar-collapsed') === 'true') {
+                document.body.classList.add('sidebar-collapsed');
+            }
+        }
+
+        // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
+        function showConfirmModal(title, message, type = 'info') {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('custom-confirm-modal');
+                const box = document.getElementById('confirm-modal-box');
+                const titleEl = document.getElementById('confirm-modal-title');
+                const msgEl = document.getElementById('confirm-modal-message');
+                const iconBg = document.getElementById('confirm-modal-icon-bg');
+                const icon = document.getElementById('confirm-modal-icon');
+                const btnAction = document.getElementById('btn-confirm-action');
+                const btnCancel = document.getElementById('btn-confirm-cancel');
+
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+
+                btnAction.className = 'btn btn-sm';
+                if (type === 'danger') {
+                    btnAction.classList.add('btn-danger');
+                    btnAction.textContent = 'Eliminar';
+                    iconBg.style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
+                    iconBg.style.color = 'var(--danger)';
+                    icon.setAttribute('data-lucide', 'alert-triangle');
+                } else if (type === 'warning') {
+                    btnAction.classList.add('btn-primary');
+                    btnAction.textContent = 'Proceder';
+                    iconBg.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
+                    iconBg.style.color = 'var(--warning)';
+                    icon.setAttribute('data-lucide', 'alert-circle');
+                } else {
+                    btnAction.classList.add('btn-primary');
+                    btnAction.textContent = 'Confirmar';
+                    iconBg.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
+                    iconBg.style.color = 'var(--primary)';
+                    icon.setAttribute('data-lucide', 'help-circle');
+                }
+
+                lucide.createIcons();
+
+                modal.style.display = 'flex';
+                setTimeout(() => {
+                    modal.style.opacity = '1';
+                    box.style.transform = 'scale(1)';
+                }, 10);
+
+                function cleanup(result) {
+                    modal.style.opacity = '0';
+                    box.style.transform = 'scale(0.92)';
+                    setTimeout(() => {
+                        modal.style.display = 'none';
+                    }, 250);
+
+                    btnAction.onclick = null;
+                    btnCancel.onclick = null;
+                    resolve(result);
+                }
+
+                btnAction.onclick = () => cleanup(true);
+                btnCancel.onclick = () => cleanup(false);
             });
         }
 
         // Global Event Control listeners
         function initControlListeners() {
+            // Sidebar toggle collapsible
+            document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+                document.body.classList.toggle('sidebar-collapsed');
+                const isCollapsed = document.body.classList.contains('sidebar-collapsed');
+                localStorage.setItem('sidebar-collapsed', isCollapsed ? 'true' : 'false');
+            });
+
             // Force refresh
             document.getElementById('btn-force-refresh').addEventListener('click', () => {
                 const btn = document.getElementById('btn-force-refresh');
-                btn.classList.add('loading');
                 btn.style.transform = 'rotate(360deg)';
                 btn.style.transition = 'transform 0.5s ease';
                 loadAllData().then(() => {
@@ -1158,16 +1791,26 @@
             document.getElementById('select-refresh-rate').addEventListener('change', setupAutoRefresh);
 
             // Global reset
-            document.getElementById('btn-global-reset').addEventListener('click', () => {
-                if (confirm('¿Estás seguro de que deseas reiniciar todas las métricas de microservicios y eliminar todos los errores DLT de la base de datos? Esta acción es irreversible.')) {
+            document.getElementById('btn-global-reset').addEventListener('click', async () => {
+                const confirmed = await showConfirmModal(
+                    'Reiniciar Base de Datos',
+                    '¿Estás seguro de que deseas reiniciar todas las métricas de microservicios y eliminar todos los errores DLT de la base de datos? Esta acción es irreversible.',
+                    'danger'
+                );
+
+                if (confirmed) {
                     fetch(`${API_BASE}/reset`, { method: 'DELETE' })
                         .then(res => res.json())
                         .then(data => {
-                            showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados de la base de datos.', 'success');
+                            showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados.', 'success');
+                            logAction('Métricas y DLTs reseteadas globalmente.');
+                            lastTotalReceived = null;
+                            expandedDltIds.clear();
+                            selectedDltIds.clear();
                             loadAllData();
                         })
                         .catch(err => {
-                            showToast('Error', 'No se pudieron reiniciar las métricas. Verifica la conexión con el servidor.', 'error');
+                            showToast('Error', 'No se pudieron reiniciar las métricas.', 'error');
                         });
                 }
             });
@@ -1179,27 +1822,87 @@
             document.getElementById('input-search-dlt').addEventListener('input', renderDltTable);
             document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
             document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
+            document.getElementById('select-filter-dlt-status').addEventListener('change', renderDltTable);
 
             // Select all checkbox in DLT Table
             document.getElementById('chk-select-all').addEventListener('change', (e) => {
                 const checked = e.target.checked;
                 const checkboxes = document.querySelectorAll('.tbody-chk-dlt');
-                checkboxes.forEach(chk => chk.checked = checked);
+                checkboxes.forEach(chk => {
+                    chk.checked = checked;
+                    const id = parseInt(chk.getAttribute('data-id'));
+                    if (checked) {
+                        selectedDltIds.add(id);
+                    } else {
+                        selectedDltIds.delete(id);
+                    }
+                });
                 updateDltBulkBar();
             });
 
             // Reprocess Selected DLTs
             document.getElementById('btn-reprocess-selected').addEventListener('click', () => {
-                const checked = document.querySelectorAll('.tbody-chk-dlt:checked');
-                const ids = Array.from(checked).map(chk => parseInt(chk.getAttribute('data-id')));
+                const ids = Array.from(selectedDltIds);
                 if (ids.length === 0) return;
 
                 reprocessBatch({ type: 'IDS', ids });
             });
 
+            // Export selected as JSON
+            document.getElementById('btn-export-json').addEventListener('click', () => {
+                const ids = Array.from(selectedDltIds);
+                if (ids.length === 0) return;
+
+                const selectedItems = dltData.filter(item => ids.includes(item.dltId));
+                downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
+                showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
+                logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
+            });
+
+            // Export selected as CSV
+            document.getElementById('btn-export-csv').addEventListener('click', () => {
+                const ids = Array.from(selectedDltIds);
+                if (ids.length === 0) return;
+
+                const selectedItems = dltData.filter(item => ids.includes(item.dltId));
+                
+                let csvContent = 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+                selectedItems.forEach(item => {
+                    const row = [
+                        item.dltId,
+                        `"${(item.microservice || '').replace(/"/g, '""')}"`,
+                        `"${item.topic.replace(/"/g, '""')}"`,
+                        `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                        `"${item.errorType.replace(/"/g, '""')}"`,
+                        `"${item.errorMessage.replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
+                        item.reprocessCount,
+                        item.reprocessedSuccessfully,
+                        `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
+                        `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
+                    ];
+                    csvContent += row.join(',') + '\n';
+                });
+
+                downloadFile(csvContent, 'dlt_errors_export.csv', 'text/csv;charset=utf-8;');
+                showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a CSV.`, 'success');
+                logAction(`Exportados ${ids.length} errores DLT a archivo CSV.`);
+            });
+
             // Reprocess All DLTs
-            document.getElementById('btn-reprocess-all').addEventListener('click', () => {
-                if (confirm('¿Estás seguro de que deseas reprogramar el reprocesamiento de TODOS los errores DLT pendientes en el sistema?')) {
+            document.getElementById('btn-reprocess-all').addEventListener('click', async () => {
+                const pendingCount = dltData.filter(d => !d.reprocessedSuccessfully).length;
+                if (pendingCount === 0) {
+                    showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
+                    return;
+                }
+                
+                const confirmed = await showConfirmModal(
+                    'Reprocesar Todos los Pendientes',
+                    `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${pendingCount} errores DLT pendientes en el sistema?`,
+                    'warning'
+                );
+
+                if (confirmed) {
                     reprocessBatch({ type: 'ALL' });
                 }
             });
@@ -1218,13 +1921,65 @@
             }
         }
 
+        // Dynamic activity status bar management
+        function updateActivityStatus(isProcessing) {
+            const indicator = document.querySelector('.pulse-indicator');
+            const statusText = document.getElementById('txt-status-text');
+            const trafficBadge = document.getElementById('lbl-traffic-badge');
+
+            if (isProcessing) {
+                indicator.style.backgroundColor = 'var(--warning)';
+                indicator.style.boxShadow = '0 0 10px var(--warning)';
+                indicator.style.animation = 'pulse-glow-warning 1s infinite';
+                statusText.textContent = 'RECIBIENDO MENSAJES';
+                statusText.style.color = 'var(--warning)';
+
+                trafficBadge.textContent = 'RECIBIENDO TRÁFICO';
+                trafficBadge.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
+                trafficBadge.style.color = 'var(--warning)';
+                trafficBadge.style.borderColor = 'rgba(245, 158, 11, 0.2)';
+            } else {
+                indicator.style.backgroundColor = 'var(--success)';
+                indicator.style.boxShadow = '0 0 8px var(--success)';
+                indicator.style.animation = 'pulse-glow 2s infinite';
+                statusText.textContent = 'SUCCESS';
+                statusText.style.color = 'var(--success)';
+
+                trafficBadge.textContent = 'MONITOREANDO / ACTIVO';
+                trafficBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
+                trafficBadge.style.color = 'var(--success)';
+                trafficBadge.style.borderColor = 'rgba(16, 185, 129, 0.2)';
+            }
+        }
+
+        // Log actions to the terminal widget
+        function logAction(message) {
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            actionLogs.unshift({ timestamp: timeStr, message });
+            if (actionLogs.length > 30) actionLogs.pop();
+            renderTerminalLogs();
+        }
+
+        function renderTerminalLogs() {
+            const container = document.getElementById('container-terminal-logs');
+            container.innerHTML = '';
+            actionLogs.forEach(log => {
+                container.innerHTML += `
+                    <div class="terminal-line">
+                        <span class="timestamp">[${log.timestamp}]</span>${escapeHtml(log.message)}
+                    </div>
+                `;
+            });
+        }
+
         // Master loader function
         async function loadAllData() {
             try {
                 const [globalResponse, topicsResponse, dltResponse] = await Promise.all([
                     fetch(`${API_BASE}/global`),
                     fetch(`${API_BASE}/topics`),
-                    fetch(`${API_BASE}/dlt/pending`)
+                    fetch(`${API_BASE}/dlt/list`)
                 ]);
 
                 if (!globalResponse.ok || !topicsResponse.ok || !dltResponse.ok) {
@@ -1237,23 +1992,34 @@
                 topicsData = topicsJson.topics || [];
 
                 const dltJson = await dltResponse.json();
-                // Check if API returns enveloped ApiDtoResponse
-                pendingDltData = dltJson.data || dltJson || [];
+                dltData = dltJson.data || dltJson || [];
+
+                // Detect traffic flow activity
+                const currentTotalReceived = globalMetricsData.totalMsgReceived || 0;
+                if (lastTotalReceived !== null) {
+                    const isReceiving = currentTotalReceived > lastTotalReceived;
+                    updateActivityStatus(isReceiving);
+                    if (isReceiving) {
+                        logAction(`Tránsito entrante detectado. Total recibido subió a ${currentTotalReceived}.`);
+                    }
+                } else {
+                    updateActivityStatus(false);
+                }
+                lastTotalReceived = currentTotalReceived;
 
                 // Update UI panels
                 updateHeaderTimestamp();
                 renderDashboardSummary();
+                renderMicroserviceHealthChecklist();
                 renderMicroservicesView();
                 renderTopicsTable();
                 populateDltDropdownFilters();
+                renderDltSummaryStats();
                 renderDltTable();
-                
-                // Redraw graphs
-                updateCharts();
 
             } catch (error) {
                 console.error('Failed to load metrics data:', error);
-                showToast('Error de Carga', 'No se pudieron recuperar las métricas desde la API de backend.', 'error');
+                showToast('Error de Carga', 'No se pudieron recuperar las métricas desde la API.', 'error');
             }
         }
 
@@ -1263,24 +2029,99 @@
             document.getElementById('txt-last-update').textContent = `Actualizado: ${timeStr}`;
         }
 
-        // Render Overview tab
+        // Render Overview tab cards and progress bars (safely handling merged success rate metric)
         function renderDashboardSummary() {
             if (!globalMetricsData) return;
 
+            // Success rate calculation
+            const successRate = globalMetricsData.overallSuccessRate || 0;
+            
+            // Update the new Success Rate badge if it exists
+            const badgeEl = document.getElementById('lbl-success-percent-badge');
+            if (badgeEl) {
+                badgeEl.textContent = `${successRate.toFixed(1)}%`;
+            }
+            
+            // Support legacy circular gauge if present in DOM (for robustness)
+            const gaugeTextEl = document.getElementById('gauge-percentage-text');
+            if (gaugeTextEl) gaugeTextEl.textContent = `${successRate.toFixed(1)}%`;
+            
+            const gaugeCircleEl = document.getElementById('gauge-progress-circle');
+            if (gaugeCircleEl) {
+                const circumference = 238.8;
+                const offset = circumference - (circumference * successRate) / 100;
+                gaugeCircleEl.style.strokeDashoffset = offset;
+            }
+
+            // Card values update
             document.getElementById('val-total-received').textContent = formatNum(globalMetricsData.totalMsgReceived);
             document.getElementById('val-total-success').textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
             
-            const successRate = globalMetricsData.overallSuccessRate || 0;
-            document.getElementById('val-success-rate').textContent = `${successRate.toFixed(2)}%`;
-            document.getElementById('lbl-success-percent').textContent = `${successRate.toFixed(1)}% del total recibido`;
+            const valSuccessRateEl = document.getElementById('val-success-rate');
+            if (valSuccessRateEl) valSuccessRateEl.textContent = `${successRate.toFixed(2)}%`;
+            
+            document.getElementById('lbl-success-percent').textContent = `${successRate.toFixed(2)}% del tráfico total procesado con éxito.`;
+            document.getElementById('pb-success-rate').style.width = `${successRate}%`;
 
-            document.getElementById('val-total-pending').textContent = formatNum(globalMetricsData.totalMsgPendingProcessing);
-            document.getElementById('val-total-dlt').textContent = formatNum(globalMetricsData.totalMsgDLQRemaining);
-            document.getElementById('lbl-dlt-reprocessed').textContent = `Reprocesados con éxito: ${formatNum(globalMetricsData.totalMsgReprocessedSuccessfully)}`;
+            const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+            document.getElementById('val-total-pending').textContent = formatNum(pendingVal);
+            
+            const totalRec = globalMetricsData.totalMsgReceived || 1;
+            const pendingPercent = Math.min((pendingVal * 100) / totalRec, 100);
+            document.getElementById('pb-pending-rate').style.width = `${pendingPercent}%`;
 
-            document.getElementById('val-active-ms').textContent = globalMetricsData.totalMicroservices;
-            document.getElementById('val-active-topics').textContent = globalMetricsData.totalTopicsReceived;
-            document.getElementById('val-dlt-topics').textContent = globalMetricsData.totalTopicsDLQ;
+            const dltRemaining = globalMetricsData.totalMsgDLQRemaining || 0;
+            const dltReprocessed = globalMetricsData.totalMsgReprocessedSuccessfully || 0;
+            const dltTotal = globalMetricsData.totalMsgDLQ || 0;
+
+            document.getElementById('val-total-dlt').textContent = formatNum(dltRemaining);
+            document.getElementById('val-dlt-reprocessed').textContent = `${formatNum(dltReprocessed)} rep.`;
+            document.getElementById('lbl-dlt-historic').textContent = formatNum(dltTotal);
+            document.getElementById('lbl-dlt-topics').textContent = globalMetricsData.totalTopicsDLQ;
+            
+            if (dltRemaining > 0) {
+                document.getElementById('lbl-dlt-subtext').textContent = `${dltRemaining} errores DLT restantes.`;
+                document.getElementById('lbl-dlt-subtext').style.color = 'var(--danger)';
+            } else {
+                document.getElementById('lbl-dlt-subtext').textContent = 'Cero errores DLT pendientes.';
+                document.getElementById('lbl-dlt-subtext').style.color = 'var(--success)';
+            }
+
+            const dltPercent = dltTotal > 0 ? Math.min((dltRemaining * 100) / dltTotal, 100) : 0;
+            document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
+        }
+
+        // Render microservices health checklist in Overview side-panel
+        function renderMicroserviceHealthChecklist() {
+            const container = document.getElementById('container-health-checklist');
+            container.innerHTML = '';
+
+            if (!globalMetricsData || !globalMetricsData.microservices || globalMetricsData.microservices.length === 0) {
+                container.innerHTML = `
+                    <div style="font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 12px 0;">
+                        No hay servicios registrados.
+                    </div>
+                `;
+                return;
+            }
+
+            globalMetricsData.microservices.forEach(ms => {
+                const remaining = ms.msgDLQRemaining || 0;
+                const isHealthy = remaining === 0;
+
+                const item = document.createElement('div');
+                item.className = 'health-item';
+                item.innerHTML = `
+                    <div class="health-item-name">
+                        <div class="health-dot ${isHealthy ? 'health-dot-green' : 'health-dot-red'}"></div>
+                        <span>${ms.ms}</span>
+                    </div>
+                    <span style="font-size: 0.72rem; font-weight: 700; color: ${isHealthy ? 'var(--success)' : 'var(--danger)'}">
+                        ${isHealthy ? 'HEALTHY' : `${remaining} DLTs`}
+                    </span>
+                `;
+                container.appendChild(item);
+            });
         }
 
         // Render Microservices tab
@@ -1440,16 +2281,14 @@
             const currentMsValue = selectMs.value;
             const currentTopicValue = selectTopic.value;
 
-            // Extract unique microservices and topics from DLT data
             const msSet = new Set();
             const topicSet = new Set();
 
-            pendingDltData.forEach(dlt => {
+            dltData.forEach(dlt => {
                 if (dlt.microservice) msSet.add(dlt.microservice);
                 if (dlt.topic) topicSet.add(dlt.topic);
             });
 
-            // Set default option, then update list
             selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
             Array.from(msSet).sort().forEach(ms => {
                 selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
@@ -1461,26 +2300,56 @@
             });
         }
 
-        // Render DLT Console list
+        // DLT Summary Cards calculations
+        function renderDltSummaryStats() {
+            let pending = 0;
+            let success = 0;
+            let failed = 0;
+
+            dltData.forEach(d => {
+                if (d.reprocessedSuccessfully) {
+                    success++;
+                } else if (d.reprocessCount > 0) {
+                    failed++;
+                } else {
+                    pending++;
+                }
+            });
+
+            document.getElementById('lbl-dlt-stat-pending').textContent = pending;
+            document.getElementById('lbl-dlt-stat-success').textContent = success;
+            document.getElementById('lbl-dlt-stat-failed').textContent = failed;
+            document.getElementById('lbl-dlt-stat-total').textContent = dltData.length;
+        }
+
+        // Render DLT Console list (includes preservation of selections and detail expansions)
         function renderDltTable() {
             const tbody = document.getElementById('tbody-dlt');
             const chkAll = document.getElementById('chk-select-all');
             
-            // Clear checked all
             chkAll.checked = false;
 
             const searchQuery = document.getElementById('input-search-dlt').value.toLowerCase().trim();
             const msFilter = document.getElementById('select-filter-dlt-ms').value;
             const topicFilter = document.getElementById('select-filter-dlt-topic').value;
+            const statusFilter = document.getElementById('select-filter-dlt-status').value;
 
-            const filteredDlt = pendingDltData.filter(dlt => {
+            const filteredDlt = dltData.filter(dlt => {
                 const matchesMs = !msFilter || dlt.microservice === msFilter;
                 const matchesTopic = !topicFilter || dlt.topic === topicFilter;
                 
-                const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType}`.toLowerCase();
+                let status = 'PENDING';
+                if (dlt.reprocessedSuccessfully) {
+                    status = 'SUCCESS';
+                } else if (dlt.reprocessCount > 0) {
+                    status = 'FAILED';
+                }
+                const matchesStatus = !statusFilter || status === statusFilter;
+
+                const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType} ${dlt.originalValue}`.toLowerCase();
                 const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
 
-                return matchesMs && matchesTopic && matchesSearch;
+                return matchesMs && matchesTopic && matchesStatus && matchesSearch;
             });
 
             tbody.innerHTML = '';
@@ -1491,7 +2360,7 @@
                         <td colspan="9">
                             <div class="empty-state">
                                 <i data-lucide="terminal" style="width: 48px; height: 48px;"></i>
-                                <p>No hay errores DLT pendientes que coincidan con los filtros.</p>
+                                <p>No hay errores DLT que coincidan con los filtros.</p>
                             </div>
                         </td>
                     </tr>
@@ -1504,13 +2373,29 @@
             filteredDlt.forEach(dlt => {
                 const tr = document.createElement('tr');
                 tr.id = `dlt-row-${dlt.dltId}`;
+
+                let statusClass = 'badge-status-pending';
+                let statusText = 'PENDING';
                 
-                const timeStr = dlt.lastReprocessedAt ? formatDatetime(dlt.lastReprocessedAt) : 'N/A';
+                if (dlt.reprocessedSuccessfully) {
+                    statusClass = 'badge-status-success';
+                    statusText = 'SUCCESS';
+                } else if (dlt.reprocessCount > 0) {
+                    statusClass = 'badge-status-failed';
+                    statusText = 'FAILED';
+                }
+
+                const retryWarning = dlt.reprocessCount >= 3 ? `<span class="badge-retry-warn" title="Alerta: Múltiples intentos fallidos">ALERT</span>` : '';
+                const isSelected = selectedDltIds.has(dlt.dltId);
+
+                if (expandedDltIds.has(dlt.dltId)) {
+                    tr.className = 'expanded-row-details';
+                }
 
                 tr.innerHTML = `
                     <td>
                         <label class="checkbox-container">
-                            <input type="checkbox" class="tbody-chk-dlt" data-id="${dlt.dltId}" onchange="updateDltBulkBar()">
+                            <input type="checkbox" class="tbody-chk-dlt" data-id="${dlt.dltId}" ${isSelected ? 'checked' : ''} onchange="toggleDltSelection(this, ${dlt.dltId})">
                             <span class="checkbox-custom"><i data-lucide="check"></i></span>
                         </label>
                     </td>
@@ -1523,10 +2408,12 @@
                             ${shortenErrorType(dlt.errorType)}
                         </span>
                     </td>
-                    <td style="text-align: center;">${dlt.reprocessCount}</td>
+                    <td style="text-align: center; font-weight: 700;">
+                        ${dlt.reprocessCount} ${retryWarning}
+                    </td>
                     <td>
-                        <span class="ms-badge ${dlt.lastReprocessResult === 'SUCCESS' ? '' : 'ms-badge-danger'}" style="font-size: 0.7rem; padding: 1px 6px;">
-                            ${dlt.lastReprocessResult || 'SIN INTENTOS'}
+                        <span class="badge-status ${statusClass}">
+                            ${statusText}
                         </span>
                     </td>
                     <td>
@@ -1534,56 +2421,80 @@
                             <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                                 <i data-lucide="info" style="width: 14px; height: 14px;"></i>
                             </button>
-                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId})">
+                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId})" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
                                 <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
+                            </button>
+                            <button class="btn btn-danger btn-sm btn-icon-only" onclick="deleteDltRow(${dlt.dltId})" title="Eliminar de base de datos">
+                                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
                             </button>
                         </div>
                     </td>
                 `;
 
                 tbody.appendChild(tr);
+
+                if (expandedDltIds.has(dlt.dltId)) {
+                    renderDetailsRow(dlt.dltId, tr);
+                }
             });
+
+            const allChecked = filteredDlt.every(d => selectedDltIds.has(d.dltId));
+            chkAll.checked = allChecked && filteredDlt.length > 0;
 
             updateDltBulkBar();
             lucide.createIcons();
         }
 
-        // Show bulk actions bar when selecting rows
+        // Toggle checkbox selection state
+        window.toggleDltSelection = function(chkElement, dltId) {
+            if (chkElement.checked) {
+                selectedDltIds.add(dltId);
+            } else {
+                selectedDltIds.delete(dltId);
+            }
+            updateDltBulkBar();
+        };
+
+        // Show/hide bulk operations bar
         function updateDltBulkBar() {
-            const checked = document.querySelectorAll('.tbody-chk-dlt:checked');
             const bulkBar = document.getElementById('bar-dlt-bulk');
             const lblCount = document.getElementById('lbl-selected-count');
 
-            if (checked.length > 0) {
+            if (selectedDltIds.size > 0) {
                 bulkBar.style.display = 'flex';
-                lblCount.textContent = `${checked.length} seleccionado(s)`;
+                lblCount.textContent = `${selectedDltIds.size} seleccionados`;
             } else {
                 bulkBar.style.display = 'none';
             }
         }
 
-        // Helper to toggle detail inspection sub-row
-        function toggleDltRowDetails(dltId) {
+        // Toggle detail expansion row
+        window.toggleDltRowDetails = function(dltId) {
             const masterRow = document.getElementById(`dlt-row-${dltId}`);
             let detailsRow = document.getElementById(`dlt-details-row-${dltId}`);
 
             if (detailsRow) {
                 detailsRow.remove();
                 masterRow.classList.remove('expanded-row-details');
+                expandedDltIds.delete(dltId);
                 return;
             }
 
-            // Find matching entity
-            const dlt = pendingDltData.find(item => item.dltId === dltId);
+            expandedDltIds.add(dltId);
+            masterRow.classList.add('expanded-row-details');
+            renderDetailsRow(dltId, masterRow);
+            lucide.createIcons();
+        };
+
+        // Helper to physically render detail rows in table DOM
+        function renderDetailsRow(dltId, masterRowElement) {
+            const dlt = dltData.find(item => item.dltId === dltId);
             if (!dlt) return;
 
-            masterRow.classList.add('expanded-row-details');
-
-            detailsRow = document.createElement('tr');
+            const detailsRow = document.createElement('tr');
             detailsRow.id = `dlt-details-row-${dltId}`;
             detailsRow.className = 'expanded-row-details';
 
-            // Format raw JSON value if possible
             let formattedPayload = dlt.originalValue;
             try {
                 const parsed = JSON.parse(dlt.originalValue);
@@ -1596,14 +2507,14 @@
                         <div class="details-grid">
                             <div class="detail-block">
                                 <label>Error Type Full Class</label>
-                                <span style="font-size: 0.85rem; color: #f43f5e; font-weight: 500;">${dlt.errorType}</span>
+                                <span style="font-size: 0.85rem; color: #f43f5e; font-weight: 500; word-break: break-all;">${dlt.errorType}</span>
                             </div>
                             <div class="detail-block">
                                 <label>Historial de Reprocesamiento</label>
                                 <span style="font-size: 0.85rem;">
                                     Intentos: <strong>${dlt.reprocessCount}</strong> | 
                                     Último intento: <strong>${dlt.lastReprocessedAt ? formatDatetime(dlt.lastReprocessedAt) : 'Ninguno'}</strong> | 
-                                    Resultado: <strong style="color: ${dlt.lastReprocessResult === 'SUCCESS' ? 'var(--success)' : 'var(--danger)'}">${dlt.lastReprocessResult || 'Ninguno'}</strong>
+                                    Resultado: <strong style="color: ${dlt.reprocessedSuccessfully ? 'var(--success)' : 'var(--danger)'}">${dlt.lastReprocessResult || 'Ninguno'}</strong>
                                 </span>
                             </div>
                         </div>
@@ -1626,9 +2537,7 @@
                 </td>
             `;
 
-            // Insert after master row
-            masterRow.parentNode.insertBefore(detailsRow, masterRow.nextSibling);
-            lucide.createIcons();
+            masterRowElement.parentNode.insertBefore(detailsRow, masterRowElement.nextSibling);
         }
 
         // Navigation filter wrappers
@@ -1636,6 +2545,7 @@
             document.querySelector('.menu-item[data-target="view-dlt"]').click();
             document.getElementById('select-filter-dlt-ms').value = msName;
             document.getElementById('select-filter-dlt-topic').value = '';
+            document.getElementById('select-filter-dlt-status').value = '';
             renderDltTable();
         };
 
@@ -1643,26 +2553,59 @@
             document.querySelector('.menu-item[data-target="view-dlt"]').click();
             document.getElementById('select-filter-dlt-ms').value = '';
             document.getElementById('select-filter-dlt-topic').value = topicName;
+            document.getElementById('select-filter-dlt-status').value = '';
             renderDltTable();
         };
 
-        // Individual reprocess calls
+        // Individual reprocess call
         window.triggerReprocessSingle = function(dltId) {
             showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
+            logAction(`Enviando reprocesar DLT individual #${dltId}...`);
+            
             fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
                 .then(res => res.json())
                 .then(response => {
-                    // response represents ApiDtoResponse
                     if (response.success) {
-                        showToast('Éxito', `DLT #${dltId} reprocesado con éxito.`, 'success');
+                        showToast('Éxito', `DLT #${dltId} reprocesado con éxito. Estado: SUCCESS`, 'success');
+                        logAction(`DLT #${dltId} reprocesado con éxito. Mensaje enviado de vuelta a la ETL.`);
                     } else {
-                        showToast('Fallo en Reprocesamiento', response.message || `Error al procesar DLT #${dltId}`, 'warning');
+                        showToast('Reproceso Fallido', response.message || `Error al procesar DLT #${dltId}`, 'warning');
+                        logAction(`Fallo al reprocesar DLT #${dltId}. Motivo: ${response.message || 'Error Desconocido'}`);
                     }
                     loadAllData();
                 })
                 .catch(err => {
                     showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
                 });
+        };
+
+        // Delete DLT row from DB
+        window.deleteDltRow = async function(dltId) {
+            const confirmed = await showConfirmModal(
+                'Eliminar Registro DLT',
+                `¿Estás seguro de que deseas eliminar permanentemente el error DLT #${dltId} de la base de datos?`,
+                'danger'
+            );
+
+            if (confirmed) {
+                logAction(`Solicitando borrar error DLT #${dltId}...`);
+                fetch(`${API_BASE}/dlt/${dltId}`, { method: 'DELETE' })
+                    .then(res => res.json())
+                    .then(response => {
+                        if (response.success) {
+                            showToast('Eliminado', `Error DLT #${dltId} eliminado correctamente.`, 'success');
+                            logAction(`Error DLT #${dltId} borrado correctamente de base de datos.`);
+                            expandedDltIds.delete(dltId);
+                            selectedDltIds.delete(dltId);
+                            loadAllData();
+                        } else {
+                            showToast('Error', response.message || 'No se pudo eliminar el error.', 'error');
+                        }
+                    })
+                    .catch(err => {
+                        showToast('Error de conexión', 'Error al comunicar con la API de borrado.', 'error');
+                    });
+            }
         };
 
         window.triggerReprocessMS = function(msName) {
@@ -1678,6 +2621,7 @@
         // Reprocess dynamic batch executor
         function reprocessBatch(requestPayload) {
             showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
+            logAction(`Iniciando lote de reproceso - Tipo: ${requestPayload.type} ${requestPayload.name || ''}`);
             
             fetch(`${API_BASE}/dlt/reprocess/batch`, {
                 method: 'POST',
@@ -1689,6 +2633,11 @@
                 if (response.success && response.data) {
                     const result = response.data;
                     showToast('Lote Completado', `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
+                    logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
+                    
+                    if (requestPayload.type === 'IDS') {
+                        selectedDltIds.clear();
+                    }
                 } else {
                     showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
                 }
@@ -1699,118 +2648,14 @@
             });
         }
 
-        // Charts configuration & redraws
-        function updateCharts() {
-            if (!globalMetricsData) return;
-
-            const msList = globalMetricsData.microservices || [];
-            
-            // 1. Bar Chart: Traffic per Microservice
-            const msLabels = msList.map(ms => ms.ms);
-            const msReceivedData = msList.map(ms => ms.msgReceived);
-            const msSuccessData = msList.map(ms => ms.msgSuccess);
-            const msDltData = msList.map(ms => ms.msgDLQRemaining);
-
-            if (msTrafficChart) {
-                msTrafficChart.data.labels = msLabels;
-                msTrafficChart.data.datasets[0].data = msReceivedData;
-                msTrafficChart.data.datasets[1].data = msSuccessData;
-                msTrafficChart.data.datasets[2].data = msDltData;
-                msTrafficChart.update();
-            } else {
-                const ctx = document.getElementById('chart-ms-traffic').getContext('2d');
-                msTrafficChart = new Chart(ctx, {
-                    type: 'bar',
-                    data: {
-                        labels: msLabels,
-                        datasets: [
-                            {
-                                label: 'Recibidos',
-                                data: msReceivedData,
-                                backgroundColor: 'rgba(59, 130, 246, 0.6)',
-                                borderColor: 'rgba(59, 130, 246, 1)',
-                                borderWidth: 1
-                            },
-                            {
-                                label: 'Exitosos',
-                                data: msSuccessData,
-                                backgroundColor: 'rgba(16, 185, 129, 0.6)',
-                                borderColor: 'rgba(16, 185, 129, 1)',
-                                borderWidth: 1
-                            },
-                            {
-                                label: 'DLT Restantes',
-                                data: msDltData,
-                                backgroundColor: 'rgba(239, 68, 68, 0.6)',
-                                borderColor: 'rgba(239, 68, 68, 1)',
-                                borderWidth: 1
-                            }
-                        ]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: {
-                                labels: { color: '#94a3b8' }
-                            }
-                        },
-                        scales: {
-                            x: {
-                                grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                                ticks: { color: '#94a3b8' }
-                            },
-                            y: {
-                                grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                                ticks: { color: '#94a3b8' }
-                            }
-                        }
-                    }
-                });
-            }
-
-            // 2. Doughnut Chart: Overall success rate vs DLT
-            const totalSuccess = globalMetricsData.totalMsgSuccessfully || 0;
-            const totalDltRemaining = globalMetricsData.totalMsgDLQRemaining || 0;
-            const totalPending = globalMetricsData.totalMsgPendingProcessing || 0;
-
-            if (overallSuccessChart) {
-                overallSuccessChart.data.datasets[0].data = [totalSuccess, totalDltRemaining, totalPending];
-                overallSuccessChart.update();
-            } else {
-                const ctx = document.getElementById('chart-overall-success').getContext('2d');
-                overallSuccessChart = new Chart(ctx, {
-                    type: 'doughnut',
-                    data: {
-                        labels: ['Éxito', 'DLT Restante', 'Pendiente / Tránsito'],
-                        datasets: [{
-                            data: [totalSuccess, totalDltRemaining, totalPending],
-                            backgroundColor: [
-                                'rgba(16, 185, 129, 0.65)',
-                                'rgba(239, 68, 68, 0.65)',
-                                'rgba(245, 158, 11, 0.65)'
-                            ],
-                            borderColor: [
-                                '#10b981',
-                                '#ef4444',
-                                '#f59e0b'
-                            ],
-                            borderWidth: 1
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: {
-                                position: 'bottom',
-                                labels: { color: '#94a3b8', boxWidth: 12 }
-                            }
-                        },
-                        cutout: '70%'
-                    }
-                });
-            }
+        // File download helper
+        function downloadFile(content, fileName, contentType) {
+            const a = document.createElement("a");
+            const file = new Blob([content], { type: contentType });
+            a.href = URL.createObjectURL(file);
+            a.download = fileName;
+            a.click();
+            URL.revokeObjectURL(a.href);
         }
 
         // Float notification Toast helper
@@ -1836,16 +2681,13 @@
             wrapper.appendChild(toast);
             lucide.createIcons();
 
-            // Trigger animation
             setTimeout(() => toast.classList.add('show'), 10);
 
-            // Click to close
             toast.querySelector('.toast-close').addEventListener('click', () => {
                 toast.classList.remove('show');
                 setTimeout(() => toast.remove(), 300);
             });
 
-            // Auto dismiss
             setTimeout(() => {
                 if (toast.parentNode) {
                     toast.classList.remove('show');
@@ -1857,7 +2699,6 @@
         // Copy text clipboard helper
         window.copyTextToClipboard = function(btnElement, text) {
             navigator.clipboard.writeText(text).then(() => {
-                // Show copied success check temporarily on button
                 const icon = btnElement.querySelector('i');
                 const prevHtml = btnElement.innerHTML;
                 btnElement.innerHTML = '<i data-lucide="check" style="width: 14px; height: 14px; color: var(--success);"></i>';
@@ -1879,7 +2720,6 @@
         }
 
         function formatDatetime(dtString) {
-            // dtString expected format: "2026-05-27T15:30:00" or similar LocalDateTime string
             try {
                 const date = new Date(dtString);
                 if (isNaN(date.getTime())) return dtString;
@@ -1895,6 +2735,7 @@
             return parts[parts.length - 1];
         }
 
+        // HTML escaping to prevent script injection in raw values
         function escapeHtml(text) {
             if (!text) return '';
             return text
