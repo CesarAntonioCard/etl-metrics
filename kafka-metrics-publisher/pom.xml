@@ -26,8 +26,6 @@
         </repository>
     </repositories>
 
-
-
     <distributionManagement>
         <repository>
             <id>kafka-metrics-publisher</id>
