@@ -74,6 +74,9 @@ stages:
 
         #- template: java/task-qa-analysist.yml@templates
         - template: java/task-container-build.yaml@templates
+          parameters:
+            dockerfile: kafka-metrics-monitor/Dockerfile
+            context: .
         - template: java/task-scan-container.yml@templates
         - template: java/task-container-push.yml@templates
           parameters:
