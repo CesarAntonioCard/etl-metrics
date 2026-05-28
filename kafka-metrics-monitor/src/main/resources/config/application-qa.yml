@@ -1,0 +1,35 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: ${ENV_DATASOURCE_URL}
+    name: ${ENV_DATASOURCE_NAME}
+    username: ${ENV_DATASOURCE_USERNAME}
+    password: ${ENV_DATASOURCE_PASSWORD}
+    type: com.zaxxer.hikari.HikariDataSource
+    hikari:
+      pool-name: kafka-metrics-monitor-pool
+      maximum-pool-size: 8
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      data-source-properties:
+        ApplicationName: kafka-metrics-monitor-qa
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    database: POSTGRESQL
+    hibernate:
+      naming:
+        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: ${ENV_KAFKA_HOST}:${ENV_KAFKA_PORT}
+    consumer:
+      group-id: kafka-metrics-monitor-group
+
+logging:
+  level:
+    pe.ms4m: DEBUG
+    org.springdoc: DEBUG
