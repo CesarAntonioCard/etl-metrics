@@ -25,7 +25,7 @@ pr: none
 variables:
   system.debug: true
   SCANURLS: "https://gateway-dev-c4m.ms4m.com"
-  REPO_NAME: ETL-Metrics
+  REPO_NAME: etl-metrics
   PROJECT_NAME: nc4m-metrics-backend
   #REGISTRY: ms4registrydev
   REGISTRY: ms4registrydev-v2026-03
