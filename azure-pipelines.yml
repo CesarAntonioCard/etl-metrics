@@ -56,7 +56,6 @@ stages:
           parameters:
             skip_unit_test: 'true'
 
-
         # Publish the Kafka Metrics Publisher to Azure Artifacts
         - task: MavenAuthenticate@0
           inputs:
@@ -64,8 +63,8 @@ stages:
 
         # Build monitor module
         - script: |
-            mvn clean compile -pl kafka-metrics-monitor -am
-          displayName: 'Build monitor module'
+            mvn clean package -pl kafka-metrics-monitor -am -DskipTests
+          displayName: 'Package monitor module (create JAR)'
 
         - script: |
             mvn clean deploy -pl kafka-metrics-publisher -am -DskipTests
