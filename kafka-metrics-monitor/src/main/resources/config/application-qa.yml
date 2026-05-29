@@ -25,6 +25,14 @@ spring:
     show-sql: false
 
   kafka:
+    ssl:
+      trust-store-type: ${ENV_KAFKA_SSL_TRUSTSTORE_TYPE}
+      trust-store-password: ${ENV_KAFKA_DEBEZIUM_SSL_TRUSTSTORE_PASSWORD}
+      trust-store-location: ${ENV_KAFKA_DEBEZIUM_SSL_TRUSTSTORE_LOCATION}
+    properties:
+      security.protocol: ${ENV_KAFKA_PROTOCOL}
+      sasl.mechanism: ${ENV_KAFKA_MECHANISM}
+      sasl.jaas.config: org.apache.kafka.common.security.scram.ScramLoginModule required username='${KAFKA_DEBEZIUM_USER}' password='${KAFKA_DEBEZIUM_PASSWORD}';
     bootstrap-servers: ${ENV_KAFKA_DEBEZIUM_HOST}:${ENV_KAFKA_DEBEZIUM_PORT}
     consumer:
       group-id: kafka-metrics-monitor-group

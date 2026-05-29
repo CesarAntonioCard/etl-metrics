@@ -186,7 +186,7 @@ public class KafkaMetricsAspect {
     }
 
     private String categorizeError(Exception error) {
-        String message = error.getCause() != null ? error.getCause().getMessage() : error.getMessage();
+        String message = error.getCause() != null && error.getCause().getMessage() != null ? error.getCause().getMessage() : error.getMessage();
 
         if (message == null) return "UNKNOWN";
 
