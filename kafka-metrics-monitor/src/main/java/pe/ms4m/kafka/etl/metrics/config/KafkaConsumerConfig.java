@@ -1,11 +1,15 @@
 package pe.ms4m.kafka.etl.metrics.config;
 
 import lombok.RequiredArgsConstructor;
+import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.common.config.SaslConfigs;
+import org.apache.kafka.common.config.SslConfigs;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
@@ -13,6 +17,10 @@ import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,8 +34,23 @@ public class KafkaConsumerConfig {
     @Value("${spring.kafka.consumer.group-id}")
     private String groupId;
 
+    @Value("${spring.kafka.properties.security.protocol:#{null}}")
+    private String securityProtocol;
+    @Value("${spring.kafka.properties.sasl.mechanism:#{null}}")
+    private String saslMechanism;
+    @Value("${spring.kafka.properties.sasl.jaas.config:#{null}}")
+    private String saslJaasConfig;
+
+    @Value("${spring.kafka.ssl.trust-store-type:#{null}}")
+    private String sstTrustStoreType;
+    @Value("${spring.kafka.ssl.trust-store-password:#{null}}")
+    private String sstTrustStorePassword;
+    @Value("${spring.kafka.ssl.trust-store-location:#{null}}")
+    private String sstTrustStoreLocationPath;
+    //    private Resource sstTrustStoreLocation;
+
     @Bean
-    public ConsumerFactory<String, Object> consumerFactory() {
+    public ConsumerFactory<String, Object> consumerFactory() throws IOException {
         Map<String, Object> props = new HashMap<>();
 
         // Conexión
@@ -74,11 +97,57 @@ public class KafkaConsumerConfig {
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 25);
         props.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, 300000);
 
+        // Validate if security protocol is not empty
+        if (securityProtocol != null && !securityProtocol.isEmpty()) {
+            props.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, securityProtocol);
+            props.put(SaslConfigs.SASL_MECHANISM, saslMechanism);
+            props.put(SaslConfigs.SASL_JAAS_CONFIG, saslJaasConfig);
+        }
+
+        // Encrypted connection for QA profile, but only if the truststore properties are provided
+        if (sstTrustStoreLocationPath != null && sstTrustStoreType != null) {
+            props.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, sstTrustStoreType);
+            props.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, sstTrustStorePassword);
+
+            // Generate the trust store path from the Spring resource
+            org.springframework.core.io.Resource resources = new org.springframework.core.io.DefaultResourceLoader().getResource(sstTrustStoreLocationPath);
+
+            // Solution to handle both file and non-file resources for the trust store location
+            String trustStorePath = resolveTrustStorePath(resources);
+            props.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStorePath);
+        }
+
         return new DefaultKafkaConsumerFactory<>(props);
     }
 
+    /**
+     *Extracts the trust store path from a Spring resource.
+     * If the resource is a file on the filesystem, returns its absolute path.
+     * If the resource is not a file, creates a temporary file and copies its contents to it.
+     * @param resource The Spring resource to extract the trust store path from.
+     * @return The trust store path as a String.
+     */
+    private String resolveTrustStorePath(org.springframework.core.io.Resource resource) throws IOException {
+        try {
+            // If the resource is a file on the filesystem, return its absolute path
+            return resource.getFile().getAbsolutePath();
+        } catch (IOException e) {
+            // If the resource is not a file, create a temporary file and copy its contents to it
+            File tempFile = File.createTempFile("kafka-truststore", ".jks");
+            tempFile.deleteOnExit();
+            try (InputStream is = resource.getInputStream(); FileOutputStream os = new FileOutputStream(tempFile)) {
+                byte[] buffer = new byte[1024];
+                int bytesRead;
+                while ((bytesRead = is.read(buffer)) != -1) {
+                    os.write(buffer, 0, bytesRead);
+                }
+            }
+            return tempFile.getAbsolutePath();
+        }
+    }
+
     @Bean
-    public ConcurrentKafkaListenerContainerFactory<String, Object> kafkaListenerContainerFactory() {
+    public ConcurrentKafkaListenerContainerFactory<String, Object> kafkaListenerContainerFactory() throws IOException {
         ConcurrentKafkaListenerContainerFactory<String, Object> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory());
