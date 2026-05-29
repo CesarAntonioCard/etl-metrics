@@ -718,6 +718,64 @@
             animation: pulse-glow-danger 1.5s infinite;
         }
 
+        .health-dot-warning {
+            background-color: var(--warning);
+            box-shadow: 0 0 6px var(--warning);
+            animation: pulse-glow-warning 1.5s infinite;
+        }
+
+        /* Spinner animation */
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .spin {
+            animation: spin 1s linear infinite;
+            display: inline-block;
+        }
+
+        .btn-loading {
+            pointer-events: none;
+            opacity: 0.7;
+        }
+
+        /* Pulsing status badges for dashboard cards */
+        .badge-pulsing-warning {
+            background-color: rgba(245, 158, 11, 0.15);
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            color: var(--warning);
+            animation: pulse-badge-warning 1.2s infinite ease-in-out;
+        }
+
+        .badge-pulsing-danger {
+            background-color: rgba(239, 68, 68, 0.15);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: var(--danger);
+            animation: pulse-badge-danger 1.2s infinite ease-in-out;
+        }
+
+        @keyframes pulse-badge-warning {
+            0% { opacity: 0.6; box-shadow: 0 0 4px rgba(245, 158, 11, 0.2); }
+            50% { opacity: 1; box-shadow: 0 0 10px rgba(245, 158, 11, 0.4); }
+            100% { opacity: 0.6; box-shadow: 0 0 4px rgba(245, 158, 11, 0.2); }
+        }
+
+        @keyframes pulse-badge-danger {
+            0% { opacity: 0.6; box-shadow: 0 0 4px rgba(239, 68, 68, 0.2); }
+            50% { opacity: 1; box-shadow: 0 0 10px rgba(239, 68, 68, 0.4); }
+            100% { opacity: 0.6; box-shadow: 0 0 4px rgba(239, 68, 68, 0.2); }
+        }
+
+        /* Microservices active processing CPU icon pulse */
+        .pulse-processing-icon {
+            animation: pulse-icon 1.5s infinite ease-in-out;
+        }
+        @keyframes pulse-icon {
+            0% { opacity: 0.5; transform: scale(0.95); }
+            50% { opacity: 1; transform: scale(1.05); }
+            100% { opacity: 0.5; transform: scale(0.95); }
+        }
+
         /* Action Log Terminal style */
         .terminal-panel {
             background: linear-gradient(145deg, #090e1a, #040711);
@@ -1043,6 +1101,19 @@
             background-color: rgba(239, 68, 68, 0.1);
             color: var(--danger);
             border-color: rgba(239, 68, 68, 0.2);
+        }
+
+        .badge-status-inprogress {
+            background-color: rgba(59, 130, 246, 0.15);
+            border: 1px solid rgba(59, 130, 246, 0.3);
+            color: var(--primary);
+            animation: pulse-badge-primary 1.2s infinite ease-in-out;
+        }
+
+        @keyframes pulse-badge-primary {
+            0% { opacity: 0.6; box-shadow: 0 0 4px rgba(59, 130, 246, 0.2); }
+            50% { opacity: 1; box-shadow: 0 0 10px rgba(59, 130, 246, 0.4); }
+            100% { opacity: 0.6; box-shadow: 0 0 4px rgba(59, 130, 246, 0.2); }
         }
 
         .badge-retry-warn {
@@ -1399,6 +1470,7 @@
                         <div>
                             <div class="card-header">
                                 <span>PROCESAMIENTO EXITOSO (SUCCESS RATE)</span>
+                                <span class="ms-badge badge-pulsing-warning" id="lbl-success-status-badge" style="font-size: 0.65rem; padding: 2px 6px; display: none;">PROCESANDO</span>
                                 <i data-lucide="check-circle-2" style="color: var(--success);"></i>
                             </div>
                             <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
@@ -1438,6 +1510,7 @@
                         <div>
                             <div class="card-header">
                                 <span>COLA DE ERRORES DLT (DLT STATS)</span>
+                                <span class="ms-badge badge-pulsing-danger" id="lbl-dlt-status-badge" style="font-size: 0.65rem; padding: 2px 6px; display: none;">NUEVO ERROR</span>
                                 <i data-lucide="alert-triangle" style="color: var(--danger);"></i>
                             </div>
                             <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
@@ -1568,8 +1641,12 @@
                             <select id="select-filter-dlt-status" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
                                 <option value="">Todos los Estados</option>
                                 <option value="PENDING">PENDING</option>
+                                <option value="IN_PROGRESS">IN_PROGRESS</option>
                                 <option value="SUCCESS">SUCCESS</option>
                                 <option value="FAILED">FAILED</option>
+                            </select>
+                            <select id="select-filter-dlt-type" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
+                                <option value="">Todos los Tipos de Error</option>
                             </select>
                         </div>
                         <div style="display: flex; align-items: center; gap: 12px;">
@@ -1658,10 +1735,70 @@
         // Activity detection state
         let lastTotalReceived = null;
 
+        // Metric increment tracking state
+        let prevSuccessCount = null;
+        let prevDltCount = null;
+        let successBadgeTimeout = null;
+        let dltBadgeTimeout = null;
+
         // UI Persistence states across refreshes
         let expandedDltIds = new Set();
         let selectedDltIds = new Set();
         let actionLogs = [];
+
+        // Loading spinner helper
+        function toggleButtonLoading(btn, isLoading) {
+            if (!btn) return;
+            if (isLoading) {
+                btn.classList.add('btn-loading');
+                btn.disabled = true;
+                if (!btn.getAttribute('data-original-html')) {
+                    btn.setAttribute('data-original-html', btn.innerHTML);
+                }
+                btn.innerHTML = `<i data-lucide="loader-2" class="spin" style="width: 12px; height: 12px; margin-right: 4px;"></i> Procesando...`;
+                if (window.lucide) window.lucide.createIcons();
+            } else {
+                btn.classList.remove('btn-loading');
+                btn.disabled = false;
+                const originalHtml = btn.getAttribute('data-original-html');
+                if (originalHtml) {
+                    btn.innerHTML = originalHtml;
+                }
+                if (window.lucide) window.lucide.createIcons();
+            }
+        }
+
+        // Active activity badges update
+        function checkMetricIncrements() {
+            if (!globalMetricsData) return;
+
+            const currentSuccess = globalMetricsData.totalMsgSuccessfully || 0;
+            const currentDlt = globalMetricsData.totalMsgDLQRemaining || 0;
+
+            if (prevSuccessCount !== null && currentSuccess > prevSuccessCount) {
+                const badge = document.getElementById('lbl-success-status-badge');
+                if (badge) {
+                    badge.style.display = 'inline-block';
+                    if (successBadgeTimeout) clearTimeout(successBadgeTimeout);
+                    successBadgeTimeout = setTimeout(() => {
+                        badge.style.display = 'none';
+                    }, 10000);
+                }
+            }
+            prevSuccessCount = currentSuccess;
+
+            if (prevDltCount !== null && currentDlt > prevDltCount) {
+                const badge = document.getElementById('lbl-dlt-status-badge');
+                if (badge) {
+                    badge.style.display = 'inline-block';
+                    if (dltBadgeTimeout) clearTimeout(dltBadgeTimeout);
+                    dltBadgeTimeout = setTimeout(() => {
+                        badge.style.display = 'none';
+                    }, 10000);
+                }
+            }
+            prevDltCount = currentDlt;
+        }
 
         // Initial loading sequence
         document.addEventListener('DOMContentLoaded', () => {
@@ -1823,6 +1960,7 @@
             document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
             document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
             document.getElementById('select-filter-dlt-status').addEventListener('change', renderDltTable);
+            document.getElementById('select-filter-dlt-type').addEventListener('change', renderDltTable);
 
             // Select all checkbox in DLT Table
             document.getElementById('chk-select-all').addEventListener('change', (e) => {
@@ -1841,11 +1979,11 @@
             });
 
             // Reprocess Selected DLTs
-            document.getElementById('btn-reprocess-selected').addEventListener('click', () => {
+            document.getElementById('btn-reprocess-selected').addEventListener('click', (e) => {
                 const ids = Array.from(selectedDltIds);
                 if (ids.length === 0) return;
 
-                reprocessBatch({ type: 'IDS', ids });
+                reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
             });
 
             // Export selected as JSON
@@ -1889,7 +2027,7 @@
             });
 
             // Reprocess All DLTs
-            document.getElementById('btn-reprocess-all').addEventListener('click', async () => {
+            document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
                 const pendingCount = dltData.filter(d => !d.reprocessedSuccessfully).length;
                 if (pendingCount === 0) {
                     showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
@@ -1903,7 +2041,7 @@
                 );
 
                 if (confirmed) {
-                    reprocessBatch({ type: 'ALL' });
+                    reprocessBatch({ type: 'ALL' }, e.currentTarget);
                 }
             });
         }
@@ -2089,6 +2227,8 @@
 
             const dltPercent = dltTotal > 0 ? Math.min((dltRemaining * 100) / dltTotal, 100) : 0;
             document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
+
+            checkMetricIncrements();
         }
 
         // Render microservices health checklist in Overview side-panel
@@ -2107,17 +2247,32 @@
 
             globalMetricsData.microservices.forEach(ms => {
                 const remaining = ms.msgDLQRemaining || 0;
-                const isHealthy = remaining === 0;
+                
+                let dotClass = 'health-dot-green';
+                let statusText = 'HEALTHY';
+                let statusColor = 'var(--success)';
+                
+                const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+                if (isProcessing) {
+                    dotClass = 'health-dot-warning';
+                    statusText = 'PROCESANDO';
+                    statusColor = 'var(--warning)';
+                } else if (remaining > 0) {
+                    dotClass = 'health-dot-red';
+                    statusText = `${remaining} DLTs`;
+                    statusColor = 'var(--danger)';
+                }
 
                 const item = document.createElement('div');
                 item.className = 'health-item';
                 item.innerHTML = `
                     <div class="health-item-name">
-                        <div class="health-dot ${isHealthy ? 'health-dot-green' : 'health-dot-red'}"></div>
+                        <div class="health-dot ${dotClass}"></div>
                         <span>${ms.ms}</span>
                     </div>
-                    <span style="font-size: 0.72rem; font-weight: 700; color: ${isHealthy ? 'var(--success)' : 'var(--danger)'}">
-                        ${isHealthy ? 'HEALTHY' : `${remaining} DLTs`}
+                    <span style="font-size: 0.72rem; font-weight: 700; color: ${statusColor}">
+                        ${statusText}
                     </span>
                 `;
                 container.appendChild(item);
@@ -2148,28 +2303,47 @@
                 const dltCount = ms.msgDLQRemaining;
                 const isHealthy = dltCount === 0;
 
+                const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+                let cpuIconClass = '';
+                let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
+                
+                let statusBadgeText = isHealthy ? 'SALUDABLE' : 'ALERTA DLT';
+                let statusBadgeClass = isHealthy ? '' : 'ms-badge-danger';
+
+                if (isProcessing) {
+                    cpuIconClass = 'pulse-processing-icon';
+                    cpuIconColor = 'var(--warning)';
+                    statusBadgeText = 'PROCESANDO';
+                    statusBadgeClass = 'badge-pulsing-warning';
+                }
+
                 card.innerHTML = `
                     <div class="ms-card-header">
                         <div class="ms-name-section">
                             <h3>${ms.ms}</h3>
-                            <span class="ms-badge ${!isHealthy ? 'ms-badge-danger' : ''}">${isHealthy ? 'SALUDABLE' : 'ALERTA DLT'}</span>
+                            <span class="ms-badge ${statusBadgeClass}">${statusBadgeText}</span>
                         </div>
-                        <i data-lucide="cpu" style="color: ${isHealthy ? 'var(--success)' : 'var(--danger)'};"></i>
+                        <i data-lucide="cpu" class="${cpuIconClass}" style="color: ${cpuIconColor};"></i>
                     </div>
-                    <div class="ms-stats">
+                    <div class="ms-stats" style="grid-template-columns: repeat(3, 1fr);">
                         <div class="ms-stat-item">
                             <span class="ms-stat-label">Recibidos</span>
                             <span class="ms-stat-value">${formatNum(ms.msgReceived)}</span>
                         </div>
                         <div class="ms-stat-item">
-                            <span class="ms-stat-label">Éxito Rate</span>
-                            <span class="ms-stat-value" style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}">${rate.toFixed(1)}%</span>
+                            <span class="ms-stat-label">Exitosos</span>
+                            <span class="ms-stat-value" style="color: var(--success);">${formatNum(ms.msgSuccess)}</span>
                         </div>
                         <div class="ms-stat-item">
                             <span class="ms-stat-label">Pendientes</span>
                             <span class="ms-stat-value">${formatNum(ms.msgPending)}</span>
                         </div>
-                        <div class="ms-stat-item">
+                        <div class="ms-stat-item" style="grid-column: span 2;">
+                            <span class="ms-stat-label">Éxito Rate</span>
+                            <span class="ms-stat-value" style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}">${rate.toFixed(1)}%</span>
+                        </div>
+                        <div class="ms-stat-item" style="grid-column: span 1;">
                             <span class="ms-stat-label">DLT Restante</span>
                             <span class="ms-stat-value" style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}">${formatNum(dltCount)}</span>
                         </div>
@@ -2187,7 +2361,7 @@
                         <button class="btn btn-secondary btn-sm" onclick="filterDltByMs('${ms.ms}')" style="flex-grow: 1;">
                             <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Ver DLTs
                         </button>
-                        <button class="btn btn-primary btn-sm btn-reprocess-ms" onclick="triggerReprocessMS('${ms.ms}')" ${dltCount === 0 ? 'disabled' : ''} style="flex-grow: 1;">
+                        <button class="btn btn-primary btn-sm btn-reprocess-ms" onclick="triggerReprocessMS('${ms.ms}', this)" ${dltCount === 0 ? 'disabled' : ''} style="flex-grow: 1;">
                             <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar
                         </button>
                     </div>
@@ -2277,16 +2451,20 @@
         function populateDltDropdownFilters() {
             const selectMs = document.getElementById('select-filter-dlt-ms');
             const selectTopic = document.getElementById('select-filter-dlt-topic');
+            const selectType = document.getElementById('select-filter-dlt-type');
 
             const currentMsValue = selectMs.value;
             const currentTopicValue = selectTopic.value;
+            const currentTypeValue = selectType.value;
 
             const msSet = new Set();
             const topicSet = new Set();
+            const typeSet = new Set();
 
             dltData.forEach(dlt => {
                 if (dlt.microservice) msSet.add(dlt.microservice);
                 if (dlt.topic) topicSet.add(dlt.topic);
+                if (dlt.errorType) typeSet.add(dlt.errorType);
             });
 
             selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
@@ -2297,6 +2475,11 @@
             selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
             Array.from(topicSet).sort().forEach(topic => {
                 selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+            });
+
+            selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
+            Array.from(typeSet).sort().forEach(type => {
+                selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
             });
         }
 
@@ -2333,14 +2516,18 @@
             const msFilter = document.getElementById('select-filter-dlt-ms').value;
             const topicFilter = document.getElementById('select-filter-dlt-topic').value;
             const statusFilter = document.getElementById('select-filter-dlt-status').value;
+            const typeFilter = document.getElementById('select-filter-dlt-type').value;
 
             const filteredDlt = dltData.filter(dlt => {
                 const matchesMs = !msFilter || dlt.microservice === msFilter;
                 const matchesTopic = !topicFilter || dlt.topic === topicFilter;
+                const matchesType = !typeFilter || dlt.errorType === typeFilter;
                 
                 let status = 'PENDING';
                 if (dlt.reprocessedSuccessfully) {
                     status = 'SUCCESS';
+                } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
+                    status = 'IN_PROGRESS';
                 } else if (dlt.reprocessCount > 0) {
                     status = 'FAILED';
                 }
@@ -2349,7 +2536,7 @@
                 const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType} ${dlt.originalValue}`.toLowerCase();
                 const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
 
-                return matchesMs && matchesTopic && matchesStatus && matchesSearch;
+                return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
             });
 
             tbody.innerHTML = '';
@@ -2380,6 +2567,9 @@
                 if (dlt.reprocessedSuccessfully) {
                     statusClass = 'badge-status-success';
                     statusText = 'SUCCESS';
+                } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
+                    statusClass = 'badge-status-inprogress';
+                    statusText = 'IN_PROGRESS';
                 } else if (dlt.reprocessCount > 0) {
                     statusClass = 'badge-status-failed';
                     statusText = 'FAILED';
@@ -2421,11 +2611,8 @@
                             <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                                 <i data-lucide="info" style="width: 14px; height: 14px;"></i>
                             </button>
-                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId})" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                            <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
                                 <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
-                            </button>
-                            <button class="btn btn-danger btn-sm btn-icon-only" onclick="deleteDltRow(${dlt.dltId})" title="Eliminar de base de datos">
-                                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
                             </button>
                         </div>
                     </td>
@@ -2546,6 +2733,7 @@
             document.getElementById('select-filter-dlt-ms').value = msName;
             document.getElementById('select-filter-dlt-topic').value = '';
             document.getElementById('select-filter-dlt-status').value = '';
+            document.getElementById('select-filter-dlt-type').value = '';
             renderDltTable();
         };
 
@@ -2554,75 +2742,67 @@
             document.getElementById('select-filter-dlt-ms').value = '';
             document.getElementById('select-filter-dlt-topic').value = topicName;
             document.getElementById('select-filter-dlt-status').value = '';
+            document.getElementById('select-filter-dlt-type').value = '';
             renderDltTable();
         };
 
         // Individual reprocess call
-        window.triggerReprocessSingle = function(dltId) {
+        // Individual reprocess call
+        window.triggerReprocessSingle = function(dltId, btn) {
+            toggleButtonLoading(btn, true);
             showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
             logAction(`Enviando reprocesar DLT individual #${dltId}...`);
             
+            const startTime = Date.now();
             fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
                 .then(res => res.json())
                 .then(response => {
-                    if (response.success) {
-                        showToast('Éxito', `DLT #${dltId} reprocesado con éxito. Estado: SUCCESS`, 'success');
-                        logAction(`DLT #${dltId} reprocesado con éxito. Mensaje enviado de vuelta a la ETL.`);
-                    } else {
-                        showToast('Reproceso Fallido', response.message || `Error al procesar DLT #${dltId}`, 'warning');
-                        logAction(`Fallo al reprocesar DLT #${dltId}. Motivo: ${response.message || 'Error Desconocido'}`);
-                    }
-                    loadAllData();
+                    const elapsed = Date.now() - startTime;
+                    const delay = Math.max(0, 400 - elapsed);
+                    setTimeout(() => {
+                        toggleButtonLoading(btn, false);
+                        if (response.success) {
+                            showToast('Reproceso Iniciado', `Se ha solicitado el reprocesamiento del DLT #${dltId}.`, 'success');
+                            logAction(`Solicitud de reproceso enviada para DLT #${dltId}.`);
+                        } else {
+                            if (response.errorCode === 'ALREADY_REPROCESSED') {
+                                showToast('Ya Reprocesado', response.message || `El DLT #${dltId} ya fue reprocesado con éxito.`, 'warning');
+                                logAction(`DLT #${dltId} ya había sido reprocesado.`);
+                            } else {
+                                showToast('Error de Reproceso', response.message || `Error al procesar DLT #${dltId}`, 'error');
+                                logAction(`Fallo al reprocesar DLT #${dltId}. Motivo: ${response.message || 'Error Desconocido'}`);
+                            }
+                        }
+                        loadAllData();
+                    }, delay);
                 })
                 .catch(err => {
-                    showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
+                    const elapsed = Date.now() - startTime;
+                    const delay = Math.max(0, 400 - elapsed);
+                    setTimeout(() => {
+                        toggleButtonLoading(btn, false);
+                        showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
+                    }, delay);
                 });
         };
 
-        // Delete DLT row from DB
-        window.deleteDltRow = async function(dltId) {
-            const confirmed = await showConfirmModal(
-                'Eliminar Registro DLT',
-                `¿Estás seguro de que deseas eliminar permanentemente el error DLT #${dltId} de la base de datos?`,
-                'danger'
-            );
-
-            if (confirmed) {
-                logAction(`Solicitando borrar error DLT #${dltId}...`);
-                fetch(`${API_BASE}/dlt/${dltId}`, { method: 'DELETE' })
-                    .then(res => res.json())
-                    .then(response => {
-                        if (response.success) {
-                            showToast('Eliminado', `Error DLT #${dltId} eliminado correctamente.`, 'success');
-                            logAction(`Error DLT #${dltId} borrado correctamente de base de datos.`);
-                            expandedDltIds.delete(dltId);
-                            selectedDltIds.delete(dltId);
-                            loadAllData();
-                        } else {
-                            showToast('Error', response.message || 'No se pudo eliminar el error.', 'error');
-                        }
-                    })
-                    .catch(err => {
-                        showToast('Error de conexión', 'Error al comunicar con la API de borrado.', 'error');
-                    });
-            }
-        };
-
-        window.triggerReprocessMS = function(msName) {
+        window.triggerReprocessMS = function(msName, btn) {
             showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-            reprocessBatch({ type: 'MICROSERVICE', name: msName });
+            reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
         };
 
-        window.triggerReprocessTopic = function(topicName) {
+        window.triggerReprocessTopic = function(topicName, btn) {
             showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-            reprocessBatch({ type: 'TOPIC', name: topicName });
+            reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
         };
 
         // Reprocess dynamic batch executor
-        function reprocessBatch(requestPayload) {
+        function reprocessBatch(requestPayload, btn) {
+            toggleButtonLoading(btn, true);
             showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
             logAction(`Iniciando lote de reproceso - Tipo: ${requestPayload.type} ${requestPayload.name || ''}`);
             
+            const startTime = Date.now();
             fetch(`${API_BASE}/dlt/reprocess/batch`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2630,21 +2810,32 @@
             })
             .then(res => res.json())
             .then(response => {
-                if (response.success && response.data) {
-                    const result = response.data;
-                    showToast('Lote Completado', `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
-                    logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
-                    
-                    if (requestPayload.type === 'IDS') {
-                        selectedDltIds.clear();
+                const elapsed = Date.now() - startTime;
+                const delay = Math.max(0, 400 - elapsed);
+                setTimeout(() => {
+                    toggleButtonLoading(btn, false);
+                    if (response.success && response.data) {
+                        const result = response.data;
+                        const toastTitle = requestPayload.type === 'MICROSERVICE' ? 'Lote enviado con éxito a reprocesar' : 'Lote Completado';
+                        showToast(toastTitle, `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
+                        logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
+                        
+                        if (requestPayload.type === 'IDS') {
+                            selectedDltIds.clear();
+                        }
+                    } else {
+                        showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
                     }
-                } else {
-                    showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
-                }
-                loadAllData();
+                    loadAllData();
+                }, delay);
             })
             .catch(err => {
-                showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
+                const elapsed = Date.now() - startTime;
+                const delay = Math.max(0, 400 - elapsed);
+                setTimeout(() => {
+                    toggleButtonLoading(btn, false);
+                    showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
+                }, delay);
             });
         }
 
