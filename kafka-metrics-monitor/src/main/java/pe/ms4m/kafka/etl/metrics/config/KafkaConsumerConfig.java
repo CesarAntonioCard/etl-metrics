@@ -9,7 +9,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
+import org.springframework.core.io.Resource;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
@@ -45,15 +45,26 @@ public class KafkaConsumerConfig {
     private String sstTrustStoreType;
     @Value("${spring.kafka.ssl.trust-store-password:#{null}}")
     private String sstTrustStorePassword;
+
     @Value("${spring.kafka.ssl.trust-store-location:#{null}}")
-    private String sstTrustStoreLocationPath;
-    //    private Resource sstTrustStoreLocation;
+    private Resource sstTrustStoreLocation;
+
+    @Value("${env.kafka.is.ssl:false}")
+    private boolean activateSsl;
 
     @Bean
     public ConsumerFactory<String, Object> consumerFactory() throws IOException {
         Map<String, Object> props = new HashMap<>();
 
-        // Conexión
+        System.out.println("====== [DEBUG MONITOR KAFKA CONSUMER] ======");
+        System.out.println("Bootstrap Servers: " + bootstrapServers);
+        System.out.println("Security Protocol: " + securityProtocol);
+        System.out.println("Sasl Mechanism: " + saslMechanism);
+        System.out.println("Truststore Resource Info: " + sstTrustStoreLocation);
+        System.out.println("Is SSL Activated (Flag): " + activateSsl);
+        System.out.println("=============================================");
+
+        // Connection
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
 
@@ -68,11 +79,6 @@ public class KafkaConsumerConfig {
         // CONFIGURACIÓN CRÍTICA - IGNORAR HEADERS
         props.put(JsonDeserializer.TRUSTED_PACKAGES, "*");
         props.put(JsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-//        props.put(JsonDeserializer.VALUE_DEFAULT_TYPE, "pe.ms4m.kafka.etl.metrics.event.ReceivedEvent");
-//        props.put(JsonDeserializer.TYPE_MAPPINGS,
-//                "received:pe.ms4m.kafka.etl.metrics.event.ReceivedEvent," +
-//                        "success:pe.ms4m.kafka.etl.metrics.event.SuccessEvent," +
-//                        "dlt:pe.ms4m.kafka.etl.metrics.event.DLTMetricsEvent");
 
         // Timeouts
         props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 15000);
@@ -80,7 +86,7 @@ public class KafkaConsumerConfig {
         props.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, 30000);
         props.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 120000);
 
-        // Reintentos
+        // Retry
         props.put(ConsumerConfig.RECONNECT_BACKOFF_MS_CONFIG, 3000);
         props.put(ConsumerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, 15000);
         props.put(ConsumerConfig.RETRY_BACKOFF_MS_CONFIG, 1000);
@@ -104,36 +110,38 @@ public class KafkaConsumerConfig {
             props.put(SaslConfigs.SASL_JAAS_CONFIG, saslJaasConfig);
         }
 
-        // Encrypted connection for QA profile, but only if the truststore properties are provided
-        if (sstTrustStoreLocationPath != null && sstTrustStoreType != null) {
-            props.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, sstTrustStoreType);
-            props.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, sstTrustStorePassword);
+        if (activateSsl && sstTrustStoreLocation != null && sstTrustStoreType != null) {
+            try {
+                if (sstTrustStoreLocation.exists()) {
+                    props.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, sstTrustStoreType);
+                    props.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, sstTrustStorePassword);
 
-            // Generate the trust store path from the Spring resource
-            org.springframework.core.io.Resource resources = new org.springframework.core.io.DefaultResourceLoader().getResource(sstTrustStoreLocationPath);
-
-            // Solution to handle both file and non-file resources for the trust store location
-            String trustStorePath = resolveTrustStorePath(resources);
-            props.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStorePath);
+                    String trustStorePath = resolveTrustStorePath(sstTrustStoreLocation);
+                    props.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStorePath);
+                } else {
+                    System.out.println("[WARN MONITOR CONSUMER] El archivo de truststore no existe en el sistema. Saltando propiedades SSL.");
+                }
+            } catch (Exception e) {
+                System.err.println("[WARN MONITOR CONSUMER] No se pudo configurar el SSL Truststore: " + e.getMessage());
+            }
         }
 
         return new DefaultKafkaConsumerFactory<>(props);
     }
 
     /**
-     *Extracts the trust store path from a Spring resource.
+     * Extracts the trust store path from a Spring resource.
      * If the resource is a file on the filesystem, returns its absolute path.
      * If the resource is not a file, creates a temporary file and copies its contents to it.
      * @param resource The Spring resource to extract the trust store path from.
      * @return The trust store path as a String.
      */
-    private String resolveTrustStorePath(org.springframework.core.io.Resource resource) throws IOException {
+    private String resolveTrustStorePath(Resource resource) throws IOException {
         try {
-            // If the resource is a file on the filesystem, return its absolute path
             return resource.getFile().getAbsolutePath();
         } catch (IOException e) {
-            // If the resource is not a file, create a temporary file and copy its contents to it
-            File tempFile = File.createTempFile("kafka-truststore", ".jks");
+            String suffix = (sstTrustStoreType != null && sstTrustStoreType.toLowerCase().contains("pkcs")) ? ".p12" : ".jks";
+            File tempFile = File.createTempFile("kafka-truststore", suffix);
             tempFile.deleteOnExit();
             try (InputStream is = resource.getInputStream(); FileOutputStream os = new FileOutputStream(tempFile)) {
                 byte[] buffer = new byte[1024];

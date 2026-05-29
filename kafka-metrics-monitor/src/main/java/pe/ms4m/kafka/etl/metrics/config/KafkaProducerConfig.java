@@ -6,12 +6,13 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.config.SaslConfigs;
 import org.apache.kafka.common.config.SslConfigs;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.Resource;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.apache.kafka.common.serialization.StringSerializer;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -38,9 +39,12 @@ public class KafkaProducerConfig {
     private String sstTrustStoreType;
     @Value("${spring.kafka.ssl.trust-store-password:#{null}}")
     private String sstTrustStorePassword;
+
     @Value("${spring.kafka.ssl.trust-store-location:#{null}}")
-    private String sstTrustStoreLocationPath;
-//    private Resource sstTrustStoreLocation;
+    private Resource sstTrustStoreLocation;
+
+    @Value("${env.kafka.is.ssl:false}")
+    private boolean activateSsl;
 
     private Map<String, Object> getBaseConfigs() throws IOException {
         Map<String, Object> props = new HashMap<>();
@@ -73,14 +77,21 @@ public class KafkaProducerConfig {
             props.put(SaslConfigs.SASL_JAAS_CONFIG, saslJaasConfig);
         }
 
-        // Encrypted connection for QA profile, but only if the truststore properties are provided
-        if (sstTrustStoreLocationPath != null && sstTrustStoreType != null) {
-            props.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, sstTrustStoreType);
-            props.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, sstTrustStorePassword);
+        if (activateSsl && sstTrustStoreLocation != null && sstTrustStoreType != null) {
+            try {
+                if (sstTrustStoreLocation.exists()) {
+                    props.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, sstTrustStoreType);
+                    props.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, sstTrustStorePassword);
 
-            org.springframework.core.io.Resource resource = new org.springframework.core.io.DefaultResourceLoader().getResource(sstTrustStoreLocationPath);
-            String trustStorePath = resolveTrustStorePath(resource);
-            props.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStorePath);
+                    String trustStorePath = resolveTrustStorePath(sstTrustStoreLocation);
+                    props.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStorePath);
+                } else {
+                    // Log preventivo en lugar de colapsar la app si la ruta por defecto está rota en QA
+                    System.out.println("[WARN LIBRERÍA METRICAS] El archivo de truststore especificado no existe. Omitiendo propiedades SSL.");
+                }
+            } catch (Exception e) {
+                System.err.println("[WARN LIBRERÍA METRICAS] Error al procesar el almacén de certificados: " + e.getMessage());
+            }
         }
     }
 
@@ -91,11 +102,13 @@ public class KafkaProducerConfig {
      * @param resource The Spring resource to extract the trust store path from.
      * @return The trust store path as a String.
      */
-    private String resolveTrustStorePath(org.springframework.core.io.Resource resource) throws IOException {
+    private String resolveTrustStorePath(Resource resource) throws IOException {
         try {
             return resource.getFile().getAbsolutePath();
         } catch (IOException e) {
-            File tempFile = File.createTempFile("kafka-producer-truststore", ".jks");
+            // Se adapta dinámicamente si el truststore usa la extensión de la configuración (.p12 o .jks)
+            String suffix = (sstTrustStoreType != null && sstTrustStoreType.toLowerCase().contains("pkcs")) ? ".p12" : ".jks";
+            File tempFile = File.createTempFile("kafka-producer-truststore", suffix);
             tempFile.deleteOnExit();
             try (InputStream is = resource.getInputStream(); FileOutputStream os = new FileOutputStream(tempFile)) {
                 byte[] buffer = new byte[1024];
