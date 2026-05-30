@@ -25,8 +25,8 @@ pr: none
 variables:
   system.debug: true
   SCANURLS: "https://gateway-dev-c4m.ms4m.com"
-  REPO_NAME: etl-metrics
-  PROJECT_NAME: nc4m-metrics-backend
+  REPO_NAME: etl_metrics
+  PROJECT_NAME: nc4m-etl-metrics
   #REGISTRY: ms4registrydev
   REGISTRY: ms4registrydev-v2026-03
   PATH_JAVA: "**/target/classes"
@@ -35,7 +35,7 @@ variables:
   AZURE_RESOURCE_MANAGER: "Control Sensse Web MS4M Desarrollo v2"
   REGISTRY_NAME: "ms4mcointainerregistrydev"
   RESOURCE_GROUP: "test-aks-devops"
-  IMAGE_NAME: "etl-metrics"
+  IMAGE_NAME: "etl_metrics"
   ACR_LOGIN_SERVER: "$(REGISTRY_NAME).azurecr.io"
   
   group: GLOBAL_SECRETS
