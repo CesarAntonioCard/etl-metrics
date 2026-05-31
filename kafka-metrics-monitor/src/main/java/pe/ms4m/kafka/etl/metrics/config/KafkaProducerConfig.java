@@ -43,7 +43,7 @@ public class KafkaProducerConfig {
     @Value("${spring.kafka.ssl.trust-store-location:#{null}}")
     private Resource sstTrustStoreLocation;
 
-    @Value("${env.kafka.is.ssl:false}")
+    @Value("${env.kafka.is.ssl:true}")
     private boolean activateSsl;
 
     private Map<String, Object> getBaseConfigs() throws IOException {

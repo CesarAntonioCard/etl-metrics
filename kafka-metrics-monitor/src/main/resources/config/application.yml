@@ -9,6 +9,8 @@ spring:
     name: kafka-metrics-monitor
   profiles:
     active: ${ENV_PROFILE:local}
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
 
 springdoc:
   api-docs:
