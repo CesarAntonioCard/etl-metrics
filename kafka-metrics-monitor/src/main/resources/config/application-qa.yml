@@ -37,7 +37,3 @@ spring:
     consumer:
       group-id: kafka-metrics-monitor-group
 
-logging:
-  level:
-    pe.ms4m: DEBUG
-    org.springdoc: DEBUG
