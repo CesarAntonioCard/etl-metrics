@@ -85,7 +85,7 @@ stages:
         - template: java/task-container-push.yml@templates
           parameters:
             tags: |
-              $(REGISTRY_NAME).azurecr.io/$(IMAGE_NAME):ci-$(TIMESTAMP)-$(COMMIT_HASH)
+              ci-$(TIMESTAMP)-$(COMMIT_HASH)
 
         # Exportar el tag real como variable de salida
         - script: |
