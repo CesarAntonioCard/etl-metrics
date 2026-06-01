@@ -1724,7 +1724,14 @@
     <!-- Script logic -->
     <script>
         // Check if opened locally via file:// protocol to route API calls directly to localhost:8080
-        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8080/api/metrics' : '/api/metrics';
+        const pathParts = window.location.pathname.split('/');
+        if (pathParts[pathParts.length - 1].includes('.')) {
+            pathParts.pop();
+        }
+        const contextPath = pathParts.join('/');
+        const API_BASE = window.location.protocol === 'file:'
+            ? 'http://localhost:8080/etl-metrics/api/metrics'
+            : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
 
         // Local cache / state
         let globalMetricsData = null;
