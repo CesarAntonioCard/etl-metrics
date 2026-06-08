@@ -25,7 +25,8 @@ spring:
     show-sql: false
 
   kafka:
-    bootstrap-servers: localhost:9094 #,localhost:9095,localhost:9096
+    bootstrap-servers: localhost:9094
+    #,localhost:9095,localhost:9096
     consumer:
       group-id: kafka-metrics-monitor-group
 
