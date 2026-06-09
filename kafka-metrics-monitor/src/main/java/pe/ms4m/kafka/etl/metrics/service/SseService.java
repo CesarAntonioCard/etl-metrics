@@ -52,7 +52,7 @@ public class SseService {
         });
 
         emitter.onError((ex) -> {
-            log.warn("SSE emitter error: {}, removing client", ex.getMessage());
+            log.debug("SSE emitter error/disconnect: {}, removing client", ex.getMessage());
             this.emitters.remove(wrapper);
         });
 

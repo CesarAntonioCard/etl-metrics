@@ -15,6 +15,12 @@ let dltData = [];
 let refreshIntervalId = null;
 let sseSource = null;
 
+// AbortControllers to manage in-flight requests
+let globalMetricsAbortController = null;
+let topicsAbortController = null;
+let dltListAbortController = null;
+let sseAutoCloseTimeout = null;
+
 // Activity detection state
 let lastTotalReceived = null;
 
@@ -360,16 +366,21 @@ function initRefreshMechanism() {
 let activityTimeoutId = null;
 
 function flashActivityStatus() {
-    updateActivityStatus(true);
+    if (!sseSource) return;
+
+    updateActivityStatus('processing');
     if (activityTimeoutId) clearTimeout(activityTimeoutId);
     activityTimeoutId = setTimeout(() => {
-        updateActivityStatus(false);
+        if (sseSource) {
+            updateActivityStatus('active');
+        }
     }, 1500);
 }
 
 // SSE Connection Manager
 function connectSSE() {
     if (sseSource) {
+        sseSource.onerror = null;
         sseSource.close();
     }
 
@@ -379,7 +390,7 @@ function connectSSE() {
 
     sseSource.onopen = () => {
         console.log("SSE connection opened successfully.");
-        updateActivityStatus(false);
+        updateActivityStatus('active');
     };
 
     sseSource.addEventListener('connect', (e) => {
@@ -445,12 +456,13 @@ function connectSSE() {
 }
 
 // Dynamic activity status bar management
-function updateActivityStatus(isProcessing) {
+function updateActivityStatus(state) {
     const indicator = document.querySelector('.pulse-indicator');
     const statusText = document.getElementById('txt-status-text');
     const trafficBadge = document.getElementById('lbl-traffic-badge');
+    const selectRefresh = document.getElementById('select-refresh-rate');
 
-    if (isProcessing) {
+    if (state === 'processing') {
         if (indicator) {
             indicator.style.backgroundColor = 'var(--warning)';
             indicator.style.boxShadow = '0 0 10px var(--warning)';
@@ -466,7 +478,39 @@ function updateActivityStatus(isProcessing) {
             trafficBadge.style.color = 'var(--warning)';
             trafficBadge.style.borderColor = 'rgba(245, 158, 11, 0.2)';
         }
-    } else {
+    } else if (state === 'finished') {
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--primary)';
+            indicator.style.boxShadow = '0 0 8px var(--primary)';
+            indicator.style.animation = 'none';
+        }
+        if (statusText) {
+            statusText.innerHTML = `COMPLETADO <a href="#" id="btn-reconnect-sse" style="color: var(--primary); text-decoration: underline; margin-left: 6px; font-size: 0.75rem;">[Reconectar]</a>`;
+            statusText.style.color = 'var(--primary)';
+            
+            // Attach reconnection listener with a brief delay to guarantee the element is loaded
+            setTimeout(() => {
+                const btnReconnect = document.getElementById('btn-reconnect-sse');
+                if (btnReconnect) {
+                    btnReconnect.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        logAction("Conexión en tiempo real iniciada manualmente.");
+                        connectSSE();
+                        loadAllData();
+                    });
+                }
+            }, 10);
+        }
+        if (trafficBadge) {
+            trafficBadge.textContent = 'INACTIVO / COMPLETADO';
+            trafficBadge.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
+            trafficBadge.style.color = 'var(--primary)';
+            trafficBadge.style.borderColor = 'rgba(59, 130, 246, 0.2)';
+        }
+        if (selectRefresh) {
+            selectRefresh.disabled = false;
+        }
+    } else { // active / idle
         if (indicator) {
             indicator.style.backgroundColor = 'var(--success)';
             indicator.style.boxShadow = '0 0 8px var(--success)';
@@ -481,6 +525,9 @@ function updateActivityStatus(isProcessing) {
             trafficBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
             trafficBadge.style.color = 'var(--success)';
             trafficBadge.style.borderColor = 'rgba(16, 185, 129, 0.2)';
+        }
+        if (selectRefresh && window.location.protocol !== 'file:') {
+            selectRefresh.disabled = true;
         }
     }
 }
@@ -509,8 +556,12 @@ function renderTerminalLogs() {
 
 // Granular Fetch Functions
 async function fetchGlobalMetrics() {
+    if (globalMetricsAbortController) {
+        globalMetricsAbortController.abort();
+    }
+    globalMetricsAbortController = new AbortController();
     try {
-        const response = await fetch(`${API_BASE}/global`);
+        const response = await fetch(`${API_BASE}/global`, { signal: globalMetricsAbortController.signal });
         if (!response.ok) throw new Error('Global API error');
         globalMetricsData = await response.json();
 
@@ -520,14 +571,21 @@ async function fetchGlobalMetrics() {
         renderMicroserviceHealthChecklist();
         renderMicroservicesView();
     } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
         console.error('Failed to load global metrics data:', error);
         showToast('Error de Carga', 'No se pudieron recuperar las métricas globales.', 'error');
     }
 }
 
 async function fetchTopics() {
+    if (topicsAbortController) {
+        topicsAbortController.abort();
+    }
+    topicsAbortController = new AbortController();
     try {
-        const response = await fetch(`${API_BASE}/topics`);
+        const response = await fetch(`${API_BASE}/topics`, { signal: topicsAbortController.signal });
         if (!response.ok) throw new Error('Topics API error');
         const json = await response.json();
         topicsData = json.topics || [];
@@ -536,14 +594,21 @@ async function fetchTopics() {
         updateHeaderTimestamp();
         renderTopicsTable();
     } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
         console.error('Failed to load topics data:', error);
         showToast('Error de Carga', 'No se pudieron recuperar los temas (topics).', 'error');
     }
 }
 
 async function fetchDltList() {
+    if (dltListAbortController) {
+        dltListAbortController.abort();
+    }
+    dltListAbortController = new AbortController();
     try {
-        const response = await fetch(`${API_BASE}/dlt/list`);
+        const response = await fetch(`${API_BASE}/dlt/list`, { signal: dltListAbortController.signal });
         if (!response.ok) throw new Error('DLT list API error');
         const json = await response.json();
         dltData = json.data || json || [];
@@ -558,6 +623,9 @@ async function fetchDltList() {
         renderMicroserviceHealthChecklist();
         renderMicroservicesView();
     } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
         console.error('Failed to load DLT errors list:', error);
         showToast('Error de Carga', 'No se pudieron recuperar los errores DLT.', 'error');
     }
@@ -646,6 +714,44 @@ function renderDashboardSummary() {
     document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
 
     checkMetricIncrements();
+    checkSseAutoClose();
+}
+
+// Check if SSE should be closed automatically (after processing completes)
+function checkSseAutoClose() {
+    if (!globalMetricsData) return;
+
+    const totalReceived = globalMetricsData.totalMsgReceived || 0;
+    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+
+    // Si hay mensajes procesados y ya no hay mensajes pendientes
+    if (totalReceived > 0 && pendingVal === 0) {
+        if (sseSource && !sseAutoCloseTimeout) {
+            console.log("Detección de fin de procesamiento: Iniciando temporizador para cerrar SSE.");
+            // Debounce de 3 segundos para dar tiempo a recibir eventos residuales
+            sseAutoCloseTimeout = setTimeout(() => {
+                // Verificar de nuevo las condiciones
+                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
+                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
+                
+                if (currentReceived > 0 && currentPending === 0 && sseSource) {
+                    console.log("Cerrando conexión SSE automáticamente.");
+                    sseSource.onerror = null; // Desvincular reconexión automática antes de cerrar
+                    sseSource.close();
+                    sseSource = null;
+                    logAction("Monitoreo finalizado. SSE desconectado automáticamente.");
+                    updateActivityStatus('finished');
+                }
+                sseAutoCloseTimeout = null;
+            }, 3000);
+        }
+    } else {
+        // Si vuelven a haber pendientes (por ejemplo, al iniciar un reprocesamiento), cancelamos el timeout
+        if (sseAutoCloseTimeout) {
+            clearTimeout(sseAutoCloseTimeout);
+            sseAutoCloseTimeout = null;
+        }
+    }
 }
 
 // Render microservices health checklist in Overview side-panel

@@ -274,4 +274,13 @@ public class MetricsController {
         return ResponseEntity.ok(ApiDtoResponse.success(list));
     }
 
+    @ExceptionHandler({
+        org.apache.catalina.connector.ClientAbortException.class,
+        org.springframework.web.context.request.async.AsyncRequestNotUsableException.class
+    })
+    @ResponseStatus(org.springframework.http.HttpStatus.OK)
+    public void handleClientDisconnect(Exception ex) {
+        log.info("SSE client disconnected voluntarily or connection was closed: {}", ex.getMessage());
+    }
+
 }
