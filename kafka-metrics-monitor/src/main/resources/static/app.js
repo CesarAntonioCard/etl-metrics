@@ -8,18 +8,63 @@ const API_BASE = window.location.protocol === 'file:'
     : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
 
 
+// Intercept global fetch to show loader overlay only for database reset request
+(function() {
+    const originalFetch = window.fetch;
+
+    function showGlobalLoader(show, message = 'Cargando datos del servidor...') {
+        const loader = document.getElementById('global-loader');
+        if (loader) {
+            const textEl = loader.querySelector('.global-loader-text');
+            if (textEl) {
+                textEl.textContent = message;
+            }
+            if (show) {
+                loader.classList.add('show');
+            } else {
+                loader.classList.remove('show');
+            }
+        }
+    }
+
+    window.fetch = async function(...args) {
+        const isReset = args[0] && typeof args[0] === 'string' && args[0].includes('/reset');
+        
+        if (isReset) {
+            showGlobalLoader(true, 'Limpiando datos del servidor...');
+        }
+
+        try {
+            const response = await originalFetch(...args);
+            return response;
+        } finally {
+            if (isReset) {
+                showGlobalLoader(false);
+            }
+        }
+    };
+})();
+
+
 // Local cache / state
 let globalMetricsData = null;
 let topicsData = [];
 let dltData = [];
 let refreshIntervalId = null;
 let sseSource = null;
+let dltCurrentPage = 1;
+let dltPageSize = 25;
+let topicsCurrentPage = 1;
+let topicsPageSize = 10;
+let topicsSortKey = 'topic';
+let topicsSortDir = 'asc';
 
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
 let topicsAbortController = null;
 let dltListAbortController = null;
 let sseAutoCloseTimeout = null;
+let sseKeepAliveExplicit = false;
 
 // Activity detection state
 let lastTotalReceived = null;
@@ -154,7 +199,7 @@ function showConfirmModal(title, message, type = 'info') {
             icon.setAttribute('data-lucide', 'alert-triangle');
         } else if (type === 'warning') {
             btnAction.classList.add('btn-primary');
-            btnAction.textContent = 'Proceder';
+            btnAction.textContent = (keepActive ? 'Mantener activo' : 'Proceder');
             iconBg.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
             iconBg.style.color = 'var(--warning)';
             icon.setAttribute('data-lucide', 'alert-circle');
@@ -239,14 +284,48 @@ function initControlListeners() {
     });
 
     // Topics search
-    document.getElementById('input-search-topics').addEventListener('input', renderTopicsTable);
+    document.getElementById('input-search-topics').addEventListener('input', debounce(() => {
+        topicsCurrentPage = 1;
+        renderTopicsTable();
+    }, 300));
+
+    // Bind topics table sorting
+    const topicsHeaders = document.querySelectorAll('#view-topics th.sortable');
+    topicsHeaders.forEach(th => {
+        th.addEventListener('click', () => {
+            const key = th.getAttribute('data-sort-key');
+            if (topicsSortKey === key) {
+                topicsSortDir = topicsSortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                topicsSortKey = key;
+                topicsSortDir = 'asc';
+            }
+            renderTopicsTable();
+        });
+    });
 
     // DLT Filters and Search
-    document.getElementById('input-search-dlt').addEventListener('input', renderDltTable);
-    document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-status').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-type').addEventListener('change', renderDltTable);
+    document.getElementById('input-search-dlt').addEventListener('input', debounce(() => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    }, 300));
+    document.getElementById('select-filter-dlt-ms').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        populateDltDropdownFilters(false, true, false);
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-topic').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-status').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-type').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
 
     // Select all checkbox in DLT Table
     document.getElementById('chk-select-all').addEventListener('change', (e) => {
@@ -724,34 +803,92 @@ function checkSseAutoClose() {
     const totalReceived = globalMetricsData.totalMsgReceived || 0;
     const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
 
-    // Si hay mensajes procesados y ya no hay mensajes pendientes
-    if (totalReceived > 0 && pendingVal === 0) {
-        if (sseSource && !sseAutoCloseTimeout) {
-            console.log("Detección de fin de procesamiento: Iniciando temporizador para cerrar SSE.");
-            // Debounce de 3 segundos para dar tiempo a recibir eventos residuales
-            sseAutoCloseTimeout = setTimeout(() => {
-                // Verificar de nuevo las condiciones
-                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
-                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
-                
-                if (currentReceived > 0 && currentPending === 0 && sseSource) {
-                    console.log("Cerrando conexión SSE automáticamente.");
-                    sseSource.onerror = null; // Desvincular reconexión automática antes de cerrar
-                    sseSource.close();
-                    sseSource = null;
-                    logAction("Monitoreo finalizado. SSE desconectado automáticamente.");
-                    updateActivityStatus('finished');
-                }
-                sseAutoCloseTimeout = null;
-            }, 3000);
-        }
-    } else {
-        // Si vuelven a haber pendientes (por ejemplo, al iniciar un reprocesamiento), cancelamos el timeout
+    // Si vuelven a haber pendientes (nuevo lote), permitimos que el auto-close se active en el futuro
+    if (pendingVal > 0) {
+        sseKeepAliveExplicit = false;
         if (sseAutoCloseTimeout) {
             clearTimeout(sseAutoCloseTimeout);
             sseAutoCloseTimeout = null;
         }
+        return;
     }
+
+    // Si el usuario ya solicitó mantenerlo activo para este lote inactivo, no hacemos nada
+    if (sseKeepAliveExplicit) {
+        return;
+    }
+
+    // Si hay mensajes procesados y ya no hay mensajes pendientes (fin del lote)
+    if (totalReceived > 0 && pendingVal === 0) {
+        if (sseSource && !sseAutoCloseTimeout) {
+            console.log("Detección de fin de procesamiento: Iniciando temporizador de 10 segundos para consultar desconexión de SSE.");
+            // Retraso de 10 segundos según lo solicitado
+            sseAutoCloseTimeout = setTimeout(async () => {
+                // Verificar de nuevo las condiciones
+                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
+                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
+                
+                if (currentReceived > 0 && currentPending === 0 && sseSource && !sseKeepAliveExplicit) {
+                    // Desactivamos temporalmente el timeout para que no se duplique
+                    sseAutoCloseTimeout = null;
+                    
+                    // Mostrar popup interactivo
+                    const keepActive = await showConfirmModal(
+                        'Monitoreo Inactivo',
+                        'El procesamiento de mensajes ha finalizado. ¿Deseas mantener la conexión en tiempo real activa o desconectarla?',
+                        'warning'
+                    );
+                    
+                    if (keepActive) {
+                        sseKeepAliveExplicit = true;
+                        logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+                    } else {
+                        console.log("Cerrando conexión SSE a solicitud del usuario.");
+                        sseSource.onerror = null;
+                        sseSource.close();
+                        sseSource = null;
+                        logAction("Monitoreo finalizado. SSE desconectado por el usuario.");
+                        updateActivityStatus('finished');
+                    }
+                } else {
+                    sseAutoCloseTimeout = null;
+                }
+            }, 10000);
+        }
+    }
+}
+
+// Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
+function sortMicroservices(microservices) {
+    if (!microservices) return [];
+    return [...microservices].sort((a, b) => {
+        const aRemaining = a.msgDLQRemaining || 0;
+        const bRemaining = b.msgDLQRemaining || 0;
+        
+        const aProcessing = a.msgPending > 0 || dltData.some(d => d.microservice === a.ms && d.lastReprocessResult === 'IN_PROGRESS');
+        const bProcessing = b.msgPending > 0 || dltData.some(d => d.microservice === b.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+        let aWeight = 2; // Healthy
+        if (aRemaining > 0) aWeight = 0; // Alert DLT
+        else if (aProcessing) aWeight = 1; // Processing
+
+        let bWeight = 2;
+        if (bRemaining > 0) bWeight = 0;
+        else if (bProcessing) bWeight = 1;
+
+        if (aWeight !== bWeight) {
+            return aWeight - bWeight;
+        }
+
+        if (aWeight === 0 && aRemaining !== bRemaining) {
+            return bRemaining - aRemaining; // More DLT errors first
+        }
+        if (aWeight === 1 && a.msgPending !== b.msgPending) {
+            return b.msgPending - a.msgPending; // More pending messages first
+        }
+
+        return (a.ms || '').localeCompare(b.ms || '');
+    });
 }
 
 // Render microservices health checklist in Overview side-panel
@@ -769,7 +906,8 @@ function renderMicroserviceHealthChecklist() {
         return;
     }
 
-    globalMetricsData.microservices.forEach(ms => {
+    const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    sortedMs.forEach(ms => {
         const remaining = ms.msgDLQRemaining || 0;
         
         let dotClass = 'health-dot-green';
@@ -820,7 +958,8 @@ function renderMicroservicesView() {
         return;
     }
 
-    globalMetricsData.microservices.forEach(ms => {
+    const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    sortedMs.forEach(ms => {
         const card = document.createElement('div');
         card.className = 'ms-card';
 
@@ -911,24 +1050,64 @@ function renderTopicsTable() {
                (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
     });
 
+    // Update sort headers indicators in HTML
+    updateTopicsSortHeaders();
+
+    // Sort filtered topics
+    filteredTopics.sort((a, b) => {
+        let valA = a[topicsSortKey];
+        let valB = b[topicsSortKey];
+
+        // Handle string comparison for topic
+        if (typeof valA === 'string') {
+            valA = valA.toLowerCase();
+            valB = (valB || '').toLowerCase();
+            if (valA < valB) return topicsSortDir === 'asc' ? -1 : 1;
+            if (valA > valB) return topicsSortDir === 'asc' ? 1 : -1;
+            return 0;
+        }
+
+        // Handle numeric comparison for others
+        valA = valA || 0;
+        valB = valB || 0;
+        return topicsSortDir === 'asc' ? valA - valB : valB - valA;
+    });
+
     document.getElementById('lbl-topics-summary').textContent = `Mostrando ${filteredTopics.length} de ${topicsData.length} topics`;
 
-    if (filteredTopics.length === 0) {
+    const totalItems = filteredTopics.length;
+    const totalPages = Math.ceil(totalItems / topicsPageSize);
+    
+    // Ensure current page is valid
+    if (topicsCurrentPage > totalPages && totalPages > 0) {
+        topicsCurrentPage = totalPages;
+    }
+    if (topicsCurrentPage < 1) {
+        topicsCurrentPage = 1;
+    }
+
+    const startIndex = (topicsCurrentPage - 1) * topicsPageSize;
+    const endIndex = startIndex + topicsPageSize;
+    const paginatedTopics = filteredTopics.slice(startIndex, endIndex);
+
+    if (paginatedTopics.length === 0) {
         tbody.innerHTML = `
             <tr>
                 <td colspan="8">
                     <div class="empty-state">
                         <i data-lucide="layers" style="width: 40px; height: 40px;"></i>
-                        <p>No se encontraron topics que coincidan con la búsqueda.</p>
+                        <p>No se encontraron topics que coincidan con la búsqueda o filtros.</p>
                     </div>
                 </td>
             </tr>
         `;
+        const paginatorContainer = document.getElementById('topics-pagination');
+        if (paginatorContainer) paginatorContainer.innerHTML = '';
         if (window.lucide) lucide.createIcons();
         return;
     }
 
-    filteredTopics.forEach(topic => {
+    paginatedTopics.forEach(topic => {
         const tr = document.createElement('tr');
         const rate = topic.successRate || 0;
         const dltCount = topic.msgDLQRemaining || 0;
@@ -970,11 +1149,145 @@ function renderTopicsTable() {
         tbody.appendChild(tr);
     });
 
+    renderTopicsPagination(totalItems);
+
     if (window.lucide) lucide.createIcons();
 }
 
+// Update Topics sort header indicators
+function updateTopicsSortHeaders() {
+    const headers = document.querySelectorAll('#view-topics th.sortable');
+    headers.forEach(th => {
+        const key = th.getAttribute('data-sort-key');
+        const icon = th.querySelector('.sort-icon');
+        if (!icon) return;
+
+        if (key === topicsSortKey) {
+            icon.textContent = topicsSortDir === 'asc' ? ' ▲' : ' ▼';
+            th.style.color = 'var(--primary)';
+        } else {
+            icon.textContent = ' ⇅';
+            th.style.color = '';
+        }
+    });
+}
+
+// Render dynamic pagination controls for Topics table
+function renderTopicsPagination(totalItems) {
+    const container = document.getElementById('topics-pagination');
+    if (!container) return;
+
+    if (totalItems === 0) {
+        container.innerHTML = '';
+        return;
+    }
+
+    const totalPages = Math.ceil(totalItems / topicsPageSize);
+    
+    // Ensure current page is valid
+    if (topicsCurrentPage > totalPages) {
+        topicsCurrentPage = totalPages;
+    }
+    if (topicsCurrentPage < 1) {
+        topicsCurrentPage = 1;
+    }
+
+    const startItem = (topicsCurrentPage - 1) * topicsPageSize + 1;
+    const endItem = Math.min(topicsCurrentPage * topicsPageSize, totalItems);
+
+    // Build Page Size selector HTML
+    let pageSizeSelector = `
+        <div class="pagination-size">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">Mostrar</span>
+            <select id="select-topics-page-size">
+                <option value="5" ${topicsPageSize === 5 ? 'selected' : ''}>5</option>
+                <option value="10" ${topicsPageSize === 10 ? 'selected' : ''}>10</option>
+                <option value="25" ${topicsPageSize === 25 ? 'selected' : ''}>25</option>
+                <option value="50" ${topicsPageSize === 50 ? 'selected' : ''}>50</option>
+            </select>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">por página</span>
+        </div>
+    `;
+
+    // Build Info text
+    let infoText = `
+        <div class="pagination-info">
+            Mostrando <strong>${startItem}</strong> - <strong>${endItem}</strong> de <strong>${totalItems}</strong> topics
+        </div>
+    `;
+
+    // Build Page controls HTML (First, Prev, Page numbers, Next, Last)
+    let pageControls = `
+        <div class="pagination-controls">
+    `;
+
+    // First and Prev buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === 1 ? 'disabled' : ''} onclick="changeTopicsPage(1)" title="Primera página">
+            <i data-lucide="chevrons-left"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === 1 ? 'disabled' : ''} onclick="changeTopicsPage(${topicsCurrentPage - 1})" title="Página anterior">
+            <i data-lucide="chevron-left"></i>
+        </button>
+    `;
+
+    // Calculate start and end page for visible page numbers (maximum 5 visible pages)
+    let startPage = Math.max(1, topicsCurrentPage - 2);
+    let endPage = Math.min(totalPages, topicsCurrentPage + 2);
+
+    if (startPage === 1) {
+        endPage = Math.min(totalPages, 5);
+    }
+    if (endPage === totalPages) {
+        startPage = Math.max(1, totalPages - 4);
+    }
+
+    for (let i = startPage; i <= endPage; i++) {
+        pageControls += `
+            <button class="btn btn-sm ${i === topicsCurrentPage ? 'btn-primary' : 'btn-secondary'} pagination-btn" style="min-width: 32px;" onclick="changeTopicsPage(${i})">
+                ${i}
+            </button>
+        `;
+    }
+
+    // Next and Last buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === totalPages ? 'disabled' : ''} onclick="changeTopicsPage(${topicsCurrentPage + 1})" title="Página siguiente">
+            <i data-lucide="chevron-right"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === totalPages ? 'disabled' : ''} onclick="changeTopicsPage(${totalPages})" title="Última página">
+            <i data-lucide="chevrons-right"></i>
+        </button>
+    `;
+
+    pageControls += `</div>`;
+
+    container.innerHTML = `
+        <div class="pagination-wrapper">
+            ${pageSizeSelector}
+            ${infoText}
+            ${pageControls}
+        </div>
+    `;
+
+    // Add event listener to page size dropdown
+    document.getElementById('select-topics-page-size').addEventListener('change', (e) => {
+        topicsPageSize = parseInt(e.target.value);
+        topicsCurrentPage = 1;
+        renderTopicsTable();
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Global callback for changing pagination page in Topics
+window.changeTopicsPage = function(page) {
+    topicsCurrentPage = page;
+    renderTopicsTable();
+};
+
 // Fill DLT Filters options
-function populateDltDropdownFilters() {
+function populateDltDropdownFilters(updateMs = true, updateTopic = true, updateType = true) {
     const selectMs = document.getElementById('select-filter-dlt-ms');
     const selectTopic = document.getElementById('select-filter-dlt-topic');
     const selectType = document.getElementById('select-filter-dlt-type');
@@ -991,24 +1304,32 @@ function populateDltDropdownFilters() {
 
     dltData.forEach(dlt => {
         if (dlt.microservice) msSet.add(dlt.microservice);
-        if (dlt.topic) topicSet.add(dlt.topic);
+        if (!currentMsValue || dlt.microservice === currentMsValue) {
+            if (dlt.topic) topicSet.add(dlt.topic);
+        }
         if (dlt.errorType) typeSet.add(dlt.errorType);
     });
 
-    selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
-    Array.from(msSet).sort().forEach(ms => {
-        selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
-    });
+    if (updateMs) {
+        selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+        Array.from(msSet).sort().forEach(ms => {
+            selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
+        });
+    }
 
-    selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
-    Array.from(topicSet).sort().forEach(topic => {
-        selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
-    });
+    if (updateTopic) {
+        selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+        Array.from(topicSet).sort().forEach(topic => {
+            selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+        });
+    }
 
-    selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
-    Array.from(typeSet).sort().forEach(type => {
-        selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
-    });
+    if (updateType) {
+        selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
+        Array.from(typeSet).sort().forEach(type => {
+            selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
+        });
+    }
 }
 
 // DLT Summary Cards calculations
@@ -1065,15 +1386,35 @@ function renderDltTable() {
         }
         const matchesStatus = !statusFilter || status === statusFilter;
 
-        const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType} ${dlt.originalValue}`.toLowerCase();
+        const searchStr = `${dlt.dltId} ${dlt.microservice || ''} ${dlt.topic || ''} ${dlt.controlSenseId || ''} ${dlt.errorMessage || ''} ${dlt.errorType || ''} ${dlt.originalValue || ''}`.toLowerCase();
         const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
 
         return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
     });
 
+    const lblSummary = document.getElementById('lbl-dlt-summary');
+    if (lblSummary) {
+        lblSummary.textContent = `Mostrando ${filteredDlt.length} de ${dltData.length} errores`;
+    }
+
+    const totalItems = filteredDlt.length;
+    const totalPages = Math.ceil(totalItems / dltPageSize);
+    
+    // Ensure current page is valid in case items count decreased
+    if (dltCurrentPage > totalPages && totalPages > 0) {
+        dltCurrentPage = totalPages;
+    }
+    if (dltCurrentPage < 1) {
+        dltCurrentPage = 1;
+    }
+
+    const startIndex = (dltCurrentPage - 1) * dltPageSize;
+    const endIndex = startIndex + dltPageSize;
+    const paginatedDlt = filteredDlt.slice(startIndex, endIndex);
+
     tbody.innerHTML = '';
 
-    if (filteredDlt.length === 0) {
+    if (paginatedDlt.length === 0) {
         tbody.innerHTML = `
             <tr>
                 <td colspan="9">
@@ -1085,11 +1426,13 @@ function renderDltTable() {
             </tr>
         `;
         updateDltBulkBar();
+        const paginatorContainer = document.getElementById('dlt-pagination');
+        if (paginatorContainer) paginatorContainer.innerHTML = '';
         if (window.lucide) lucide.createIcons();
         return;
     }
 
-    filteredDlt.forEach(dlt => {
+    paginatedDlt.forEach(dlt => {
         const tr = document.createElement('tr');
         tr.id = `dlt-row-${dlt.dltId}`;
 
@@ -1157,12 +1500,127 @@ function renderDltTable() {
         }
     });
 
-    const allChecked = filteredDlt.every(d => selectedDltIds.has(d.dltId));
-    chkAll.checked = allChecked && filteredDlt.length > 0;
+    const allChecked = paginatedDlt.every(d => selectedDltIds.has(d.dltId));
+    chkAll.checked = allChecked && paginatedDlt.length > 0;
 
+    renderDltPagination(totalItems);
     updateDltBulkBar();
     if (window.lucide) lucide.createIcons();
 }
+
+// Render dynamic pagination controls for DLT table
+function renderDltPagination(totalItems) {
+    const container = document.getElementById('dlt-pagination');
+    if (!container) return;
+
+    if (totalItems === 0) {
+        container.innerHTML = '';
+        return;
+    }
+
+    const totalPages = Math.ceil(totalItems / dltPageSize);
+    
+    // Ensure current page is valid
+    if (dltCurrentPage > totalPages) {
+        dltCurrentPage = totalPages;
+    }
+    if (dltCurrentPage < 1) {
+        dltCurrentPage = 1;
+    }
+
+    const startItem = (dltCurrentPage - 1) * dltPageSize + 1;
+    const endItem = Math.min(dltCurrentPage * dltPageSize, totalItems);
+
+    // Build Page Size selector HTML
+    let pageSizeSelector = `
+        <div class="pagination-size">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">Mostrar</span>
+            <select id="select-dlt-page-size">
+                <option value="10" ${dltPageSize === 10 ? 'selected' : ''}>10</option>
+                <option value="25" ${dltPageSize === 25 ? 'selected' : ''}>25</option>
+                <option value="50" ${dltPageSize === 50 ? 'selected' : ''}>50</option>
+                <option value="100" ${dltPageSize === 100 ? 'selected' : ''}>100</option>
+            </select>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">por página</span>
+        </div>
+    `;
+
+    // Build Info text
+    let infoText = `
+        <div class="pagination-info">
+            Mostrando <strong>${startItem}</strong> - <strong>${endItem}</strong> de <strong>${totalItems}</strong> errores
+        </div>
+    `;
+
+    // Build Page controls HTML (First, Prev, Page numbers, Next, Last)
+    let pageControls = `
+        <div class="pagination-controls">
+    `;
+
+    // First and Prev buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === 1 ? 'disabled' : ''} onclick="changeDltPage(1)" title="Primera página">
+            <i data-lucide="chevrons-left"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === 1 ? 'disabled' : ''} onclick="changeDltPage(${dltCurrentPage - 1})" title="Página anterior">
+            <i data-lucide="chevron-left"></i>
+        </button>
+    `;
+
+    // Calculate start and end page for visible page numbers (maximum 5 visible pages)
+    let startPage = Math.max(1, dltCurrentPage - 2);
+    let endPage = Math.min(totalPages, dltCurrentPage + 2);
+
+    if (startPage === 1) {
+        endPage = Math.min(totalPages, 5);
+    }
+    if (endPage === totalPages) {
+        startPage = Math.max(1, totalPages - 4);
+    }
+
+    for (let i = startPage; i <= endPage; i++) {
+        pageControls += `
+            <button class="btn btn-sm ${i === dltCurrentPage ? 'btn-primary' : 'btn-secondary'} pagination-btn" style="min-width: 32px;" onclick="changeDltPage(${i})">
+                ${i}
+            </button>
+        `;
+    }
+
+    // Next and Last buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === totalPages ? 'disabled' : ''} onclick="changeDltPage(${dltCurrentPage + 1})" title="Página siguiente">
+            <i data-lucide="chevron-right"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === totalPages ? 'disabled' : ''} onclick="changeDltPage(${totalPages})" title="Última página">
+            <i data-lucide="chevrons-right"></i>
+        </button>
+    `;
+
+    pageControls += `</div>`;
+
+    container.innerHTML = `
+        <div class="pagination-wrapper">
+            ${pageSizeSelector}
+            ${infoText}
+            ${pageControls}
+        </div>
+    `;
+
+    // Add event listener to page size dropdown
+    document.getElementById('select-dlt-page-size').addEventListener('change', (e) => {
+        dltPageSize = parseInt(e.target.value);
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Global callback for changing pagination page
+window.changeDltPage = function(page) {
+    dltCurrentPage = page;
+    renderDltTable();
+};
 
 // Toggle checkbox selection state
 window.toggleDltSelection = function(chkElement, dltId) {
@@ -1265,18 +1723,22 @@ function renderDetailsRow(dltId, masterRowElement) {
 window.filterDltByMs = function(msName) {
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = msName;
+    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = '';
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
+    dltCurrentPage = 1;
     renderDltTable();
 };
 
 window.filterDltByTopic = function(topicName) {
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = '';
+    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = topicName;
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
+    dltCurrentPage = 1;
     renderDltTable();
 };
 
@@ -1474,4 +1936,13 @@ function escapeHtml(text) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+// Debounce helper to limit function execution rate
+function debounce(func, wait) {
+    let timeout;
+    return function(...args) {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => func.apply(this, args), wait);
+    };
 }
