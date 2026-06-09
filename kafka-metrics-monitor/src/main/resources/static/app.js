@@ -1,0 +1,1477 @@
+const pathParts = window.location.pathname.split('/');
+if (pathParts[pathParts.length - 1].includes('.')) {
+    pathParts.pop();
+}
+const contextPath = pathParts.join('/');
+const API_BASE = window.location.protocol === 'file:' 
+    ? 'http://localhost:8080/etl-metrics/api/metrics' 
+    : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
+
+
+// Local cache / state
+let globalMetricsData = null;
+let topicsData = [];
+let dltData = [];
+let refreshIntervalId = null;
+let sseSource = null;
+
+// AbortControllers to manage in-flight requests
+let globalMetricsAbortController = null;
+let topicsAbortController = null;
+let dltListAbortController = null;
+let sseAutoCloseTimeout = null;
+
+// Activity detection state
+let lastTotalReceived = null;
+
+// Metric increment tracking state
+let prevSuccessCount = null;
+let prevDltCount = null;
+let successBadgeTimeout = null;
+let dltBadgeTimeout = null;
+
+// UI Persistence states across refreshes
+let expandedDltIds = new Set();
+let selectedDltIds = new Set();
+let actionLogs = [];
+
+// Loading spinner helper
+function toggleButtonLoading(btn, isLoading) {
+    if (!btn) return;
+    if (isLoading) {
+        btn.classList.add('btn-loading');
+        btn.disabled = true;
+        if (!btn.getAttribute('data-original-html')) {
+            btn.setAttribute('data-original-html', btn.innerHTML);
+        }
+        btn.innerHTML = `<i data-lucide="loader-2" class="spin" style="width: 12px; height: 12px; margin-right: 4px;"></i> Procesando...`;
+        if (window.lucide) window.lucide.createIcons();
+    } else {
+        btn.classList.remove('btn-loading');
+        btn.disabled = false;
+        const originalHtml = btn.getAttribute('data-original-html');
+        if (originalHtml) {
+            btn.innerHTML = originalHtml;
+        }
+        if (window.lucide) window.lucide.createIcons();
+    }
+}
+
+// Active activity badges update
+function checkMetricIncrements() {
+    if (!globalMetricsData) return;
+
+    const currentSuccess = globalMetricsData.totalMsgSuccessfully || 0;
+    const currentDlt = globalMetricsData.totalMsgDLQRemaining || 0;
+
+    if (prevSuccessCount !== null && currentSuccess > prevSuccessCount) {
+        const badge = document.getElementById('lbl-success-status-badge');
+        if (badge) {
+            badge.style.display = 'inline-block';
+            if (successBadgeTimeout) clearTimeout(successBadgeTimeout);
+            successBadgeTimeout = setTimeout(() => {
+                badge.style.display = 'none';
+            }, 10000);
+        }
+    }
+    prevSuccessCount = currentSuccess;
+
+    if (prevDltCount !== null && currentDlt > prevDltCount) {
+        const badge = document.getElementById('lbl-dlt-status-badge');
+        if (badge) {
+            badge.style.display = 'inline-block';
+            if (dltBadgeTimeout) clearTimeout(dltBadgeTimeout);
+            dltBadgeTimeout = setTimeout(() => {
+                badge.style.display = 'none';
+            }, 10000);
+        }
+    }
+    prevDltCount = currentDlt;
+}
+
+// Initial loading sequence
+document.addEventListener('DOMContentLoaded', () => {
+    lucide.createIcons();
+    initTabNavigation();
+    initControlListeners();
+    initRefreshMechanism();
+    restoreSidebarState();
+    logAction('Monitoreo inicializado.');
+    loadAllData();
+});
+
+// Tab Navigation management
+function initTabNavigation() {
+    const menuItems = document.querySelectorAll('.menu-item');
+    const viewPanes = document.querySelectorAll('.view-pane');
+    const pageViewTitle = document.getElementById('page-view-title');
+
+    menuItems.forEach(item => {
+        item.addEventListener('click', (e) => {
+            e.preventDefault();
+            menuItems.forEach(i => i.classList.remove('active'));
+            viewPanes.forEach(p => p.classList.remove('active'));
+
+            item.classList.add('active');
+            const targetId = item.getAttribute('data-target');
+            const activePane = document.getElementById(targetId);
+            activePane.classList.add('active');
+
+            const tabText = item.querySelector('span').textContent;
+            pageViewTitle.textContent = tabText;
+        });
+    });
+}
+
+// Sidebar collapse state restoration
+function restoreSidebarState() {
+    if (localStorage.getItem('sidebar-collapsed') === 'true') {
+        document.body.classList.add('sidebar-collapsed');
+    }
+}
+
+// Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
+function showConfirmModal(title, message, type = 'info') {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('custom-confirm-modal');
+        const box = document.getElementById('confirm-modal-box');
+        const titleEl = document.getElementById('confirm-modal-title');
+        const msgEl = document.getElementById('confirm-modal-message');
+        const iconBg = document.getElementById('confirm-modal-icon-bg');
+        const icon = document.getElementById('confirm-modal-icon');
+        const btnAction = document.getElementById('btn-confirm-action');
+        const btnCancel = document.getElementById('btn-confirm-cancel');
+
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+
+        btnAction.className = 'btn btn-sm';
+        if (type === 'danger') {
+            btnAction.classList.add('btn-danger');
+            btnAction.textContent = 'Eliminar';
+            iconBg.style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
+            iconBg.style.color = 'var(--danger)';
+            icon.setAttribute('data-lucide', 'alert-triangle');
+        } else if (type === 'warning') {
+            btnAction.classList.add('btn-primary');
+            btnAction.textContent = 'Proceder';
+            iconBg.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
+            iconBg.style.color = 'var(--warning)';
+            icon.setAttribute('data-lucide', 'alert-circle');
+        } else {
+            btnAction.classList.add('btn-primary');
+            btnAction.textContent = 'Confirmar';
+            iconBg.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
+            iconBg.style.color = 'var(--primary)';
+            icon.setAttribute('data-lucide', 'help-circle');
+        }
+
+        lucide.createIcons();
+
+        modal.style.display = 'flex';
+        setTimeout(() => {
+            modal.style.opacity = '1';
+            box.style.transform = 'scale(1)';
+        }, 10);
+
+        function cleanup(result) {
+            modal.style.opacity = '0';
+            box.style.transform = 'scale(0.92)';
+            setTimeout(() => {
+                modal.style.display = 'none';
+            }, 250);
+
+            btnAction.onclick = null;
+            btnCancel.onclick = null;
+            resolve(result);
+        }
+
+        btnAction.onclick = () => cleanup(true);
+        btnCancel.onclick = () => cleanup(false);
+    });
+}
+
+// Global Event Control listeners
+function initControlListeners() {
+    // Sidebar toggle collapsible
+    document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+        document.body.classList.toggle('sidebar-collapsed');
+        const isCollapsed = document.body.classList.contains('sidebar-collapsed');
+        localStorage.setItem('sidebar-collapsed', isCollapsed ? 'true' : 'false');
+    });
+
+    // Force refresh
+    document.getElementById('btn-force-refresh').addEventListener('click', () => {
+        const btn = document.getElementById('btn-force-refresh');
+        btn.style.transform = 'rotate(360deg)';
+        btn.style.transition = 'transform 0.5s ease';
+        loadAllData().then(() => {
+            setTimeout(() => {
+                btn.style.transform = 'none';
+                btn.style.transition = 'none';
+            }, 500);
+        });
+    });
+
+    // Global reset
+    document.getElementById('btn-global-reset').addEventListener('click', async () => {
+        const confirmed = await showConfirmModal(
+            'Reiniciar Base de Datos',
+            '¿Estás seguro de que deseas reiniciar todas las métricas de microservicios y eliminar todos los errores DLT de la base de datos? Esta acción es irreversible.',
+            'danger'
+        );
+
+        if (confirmed) {
+            fetch(`${API_BASE}/reset`, { method: 'DELETE' })
+                .then(res => res.json())
+                .then(data => {
+                    showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados.', 'success');
+                    logAction('Métricas y DLTs reseteadas globalmente.');
+                    lastTotalReceived = null;
+                    expandedDltIds.clear();
+                    selectedDltIds.clear();
+                    loadAllData();
+                })
+                .catch(err => {
+                    showToast('Error', 'No se pudieron reiniciar las métricas.', 'error');
+                });
+        }
+    });
+
+    // Topics search
+    document.getElementById('input-search-topics').addEventListener('input', renderTopicsTable);
+
+    // DLT Filters and Search
+    document.getElementById('input-search-dlt').addEventListener('input', renderDltTable);
+    document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
+    document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
+    document.getElementById('select-filter-dlt-status').addEventListener('change', renderDltTable);
+    document.getElementById('select-filter-dlt-type').addEventListener('change', renderDltTable);
+
+    // Select all checkbox in DLT Table
+    document.getElementById('chk-select-all').addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        const checkboxes = document.querySelectorAll('.tbody-chk-dlt');
+        checkboxes.forEach(chk => {
+            chk.checked = checked;
+            const id = parseInt(chk.getAttribute('data-id'));
+            if (checked) {
+                selectedDltIds.add(id);
+            } else {
+                selectedDltIds.delete(id);
+            }
+        });
+        updateDltBulkBar();
+    });
+
+    // Reprocess Selected DLTs
+    document.getElementById('btn-reprocess-selected').addEventListener('click', (e) => {
+        const ids = Array.from(selectedDltIds);
+        if (ids.length === 0) return;
+
+        reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
+    });
+
+    // Export selected as JSON
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+        const ids = Array.from(selectedDltIds);
+        if (ids.length === 0) return;
+
+        const selectedItems = dltData.filter(item => ids.includes(item.dltId));
+        downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
+        showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
+        logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
+    });
+
+    // Export selected as CSV
+    document.getElementById('btn-export-csv').addEventListener('click', () => {
+        const ids = Array.from(selectedDltIds);
+        if (ids.length === 0) return;
+
+        const selectedItems = dltData.filter(item => ids.includes(item.dltId));
+        
+        let csvContent = 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+        selectedItems.forEach(item => {
+            const row = [
+                item.dltId,
+                `"${(item.microservice || '').replace(/"/g, '""')}"`,
+                `"${item.topic.replace(/"/g, '""')}"`,
+                `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                `"${item.errorType.replace(/"/g, '""')}"`,
+                `"${item.errorMessage.replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
+                item.reprocessCount,
+                item.reprocessedSuccessfully,
+                `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
+                `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
+            ];
+            csvContent += row.join(',') + '\n';
+        });
+
+        downloadFile(csvContent, 'dlt_errors_export.csv', 'text/csv;charset=utf-8;');
+        showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a CSV.`, 'success');
+        logAction(`Exportados ${ids.length} errores DLT a archivo CSV.`);
+    });
+
+    // Reprocess All DLTs
+    document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
+        const pendingCount = dltData.filter(d => !d.reprocessedSuccessfully).length;
+        if (pendingCount === 0) {
+            showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
+            return;
+        }
+        
+        const confirmed = await showConfirmModal(
+            'Reprocesar Todos los Pendientes',
+            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${pendingCount} errores DLT pendientes en el sistema?`,
+            'warning'
+        );
+
+        if (confirmed) {
+            reprocessBatch({ type: 'ALL' }, e.currentTarget);
+        }
+    });
+}
+
+// Setup auto-refresh fallback (used only if local protocol)
+function setupAutoRefresh() {
+    if (refreshIntervalId) {
+        clearInterval(refreshIntervalId);
+        refreshIntervalId = null;
+    }
+
+    const secs = parseInt(document.getElementById('select-refresh-rate').value);
+    if (secs > 0) {
+        refreshIntervalId = setInterval(loadAllData, secs * 1000);
+    }
+}
+
+// Initialize SSE connection or Polling fallback
+function initRefreshMechanism() {
+    const selectRefresh = document.getElementById('select-refresh-rate');
+    
+    if (window.location.protocol === 'file:') {
+        console.log("Running locally via file protocol. Falling back to polling.");
+        setupAutoRefresh();
+        selectRefresh.addEventListener('change', setupAutoRefresh);
+    } else {
+        console.log("Running on web server. Initiating SSE connection.");
+        // Visually declare that SSE is active
+        selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
+        selectRefresh.disabled = true;
+        connectSSE();
+    }
+}
+
+// Activity timeout tracking for flashing status
+let activityTimeoutId = null;
+
+function flashActivityStatus() {
+    if (!sseSource) return;
+
+    updateActivityStatus('processing');
+    if (activityTimeoutId) clearTimeout(activityTimeoutId);
+    activityTimeoutId = setTimeout(() => {
+        if (sseSource) {
+            updateActivityStatus('active');
+        }
+    }, 1500);
+}
+
+// SSE Connection Manager
+function connectSSE() {
+    if (sseSource) {
+        sseSource.onerror = null;
+        sseSource.close();
+    }
+
+    const sseUrl = `${API_BASE}/sse`;
+    console.log("Connecting to SSE at:", sseUrl);
+    sseSource = new EventSource(sseUrl);
+
+    sseSource.onopen = () => {
+        console.log("SSE connection opened successfully.");
+        updateActivityStatus('active');
+    };
+
+    sseSource.addEventListener('connect', (e) => {
+        console.log("SSE Connection established:", e.data);
+    });
+
+    sseSource.addEventListener('received', (e) => {
+        console.log("SSE event received: RECEIVED", e.data);
+        flashActivityStatus();
+        fetchGlobalMetrics();
+        fetchTopics();
+    });
+
+    sseSource.addEventListener('success', (e) => {
+        console.log("SSE event received: SUCCESS", e.data);
+        flashActivityStatus();
+        fetchGlobalMetrics();
+        fetchTopics();
+    });
+
+    sseSource.addEventListener('dlt', (e) => {
+        console.log("SSE event received: DLT", e.data);
+        flashActivityStatus();
+        fetchGlobalMetrics();
+        fetchTopics();
+        fetchDltList();
+    });
+
+    sseSource.addEventListener('reprocess', (e) => {
+        console.log("SSE event received: REPROCESS", e.data);
+        flashActivityStatus();
+        fetchGlobalMetrics();
+        fetchTopics();
+        fetchDltList();
+    });
+
+    sseSource.addEventListener('reset', (e) => {
+        console.log("SSE event received: RESET", e.data);
+        flashActivityStatus();
+        fetchGlobalMetrics();
+        fetchTopics();
+        fetchDltList();
+    });
+
+    sseSource.addEventListener('heartbeat', (e) => {
+        // Heartbeat log silenced to not flood console
+    });
+
+    sseSource.onerror = (err) => {
+        console.warn("SSE Connection lost. Retrying in 5 seconds...", err);
+        const indicator = document.querySelector('.pulse-indicator');
+        const statusText = document.getElementById('txt-status-text');
+        if (indicator && statusText) {
+            indicator.style.backgroundColor = 'var(--danger)';
+            indicator.style.boxShadow = '0 0 10px var(--danger)';
+            indicator.style.animation = 'pulse-glow-danger 1s infinite';
+            statusText.textContent = 'DESCONECTADO (Reconectando...)';
+            statusText.style.color = 'var(--danger)';
+        }
+        sseSource.close();
+        setTimeout(connectSSE, 5000);
+    };
+}
+
+// Dynamic activity status bar management
+function updateActivityStatus(state) {
+    const indicator = document.querySelector('.pulse-indicator');
+    const statusText = document.getElementById('txt-status-text');
+    const trafficBadge = document.getElementById('lbl-traffic-badge');
+    const selectRefresh = document.getElementById('select-refresh-rate');
+
+    if (state === 'processing') {
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--warning)';
+            indicator.style.boxShadow = '0 0 10px var(--warning)';
+            indicator.style.animation = 'pulse-glow-warning 1s infinite';
+        }
+        if (statusText) {
+            statusText.textContent = 'RECIBIENDO MENSAJES';
+            statusText.style.color = 'var(--warning)';
+        }
+        if (trafficBadge) {
+            trafficBadge.textContent = 'RECIBIENDO TRÁFICO';
+            trafficBadge.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
+            trafficBadge.style.color = 'var(--warning)';
+            trafficBadge.style.borderColor = 'rgba(245, 158, 11, 0.2)';
+        }
+    } else if (state === 'finished') {
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--primary)';
+            indicator.style.boxShadow = '0 0 8px var(--primary)';
+            indicator.style.animation = 'none';
+        }
+        if (statusText) {
+            statusText.innerHTML = `COMPLETADO <a href="#" id="btn-reconnect-sse" style="color: var(--primary); text-decoration: underline; margin-left: 6px; font-size: 0.75rem;">[Reconectar]</a>`;
+            statusText.style.color = 'var(--primary)';
+            
+            // Attach reconnection listener with a brief delay to guarantee the element is loaded
+            setTimeout(() => {
+                const btnReconnect = document.getElementById('btn-reconnect-sse');
+                if (btnReconnect) {
+                    btnReconnect.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        logAction("Conexión en tiempo real iniciada manualmente.");
+                        connectSSE();
+                        loadAllData();
+                    });
+                }
+            }, 10);
+        }
+        if (trafficBadge) {
+            trafficBadge.textContent = 'INACTIVO / COMPLETADO';
+            trafficBadge.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
+            trafficBadge.style.color = 'var(--primary)';
+            trafficBadge.style.borderColor = 'rgba(59, 130, 246, 0.2)';
+        }
+        if (selectRefresh) {
+            selectRefresh.disabled = false;
+        }
+    } else { // active / idle
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--success)';
+            indicator.style.boxShadow = '0 0 8px var(--success)';
+            indicator.style.animation = 'pulse-glow 2s infinite';
+        }
+        if (statusText) {
+            statusText.textContent = 'SUCCESS';
+            statusText.style.color = 'var(--success)';
+        }
+        if (trafficBadge) {
+            trafficBadge.textContent = 'MONITOREANDO / ACTIVO';
+            trafficBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
+            trafficBadge.style.color = 'var(--success)';
+            trafficBadge.style.borderColor = 'rgba(16, 185, 129, 0.2)';
+        }
+        if (selectRefresh && window.location.protocol !== 'file:') {
+            selectRefresh.disabled = true;
+        }
+    }
+}
+
+// Log actions to the terminal widget
+function logAction(message) {
+    const now = new Date();
+    const timeStr = now.toTimeString().split(' ')[0];
+    actionLogs.unshift({ timestamp: timeStr, message });
+    if (actionLogs.length > 30) actionLogs.pop();
+    renderTerminalLogs();
+}
+
+function renderTerminalLogs() {
+    const container = document.getElementById('container-terminal-logs');
+    if (!container) return;
+    container.innerHTML = '';
+    actionLogs.forEach(log => {
+        container.innerHTML += `
+            <div class="terminal-line">
+                <span class="timestamp">[${log.timestamp}]</span>${escapeHtml(log.message)}
+            </div>
+        `;
+    });
+}
+
+// Granular Fetch Functions
+async function fetchGlobalMetrics() {
+    if (globalMetricsAbortController) {
+        globalMetricsAbortController.abort();
+    }
+    globalMetricsAbortController = new AbortController();
+    try {
+        const response = await fetch(`${API_BASE}/global`, { signal: globalMetricsAbortController.signal });
+        if (!response.ok) throw new Error('Global API error');
+        globalMetricsData = await response.json();
+
+        // Update UI panels related to global metrics
+        updateHeaderTimestamp();
+        renderDashboardSummary();
+        renderMicroserviceHealthChecklist();
+        renderMicroservicesView();
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
+        console.error('Failed to load global metrics data:', error);
+        showToast('Error de Carga', 'No se pudieron recuperar las métricas globales.', 'error');
+    }
+}
+
+async function fetchTopics() {
+    if (topicsAbortController) {
+        topicsAbortController.abort();
+    }
+    topicsAbortController = new AbortController();
+    try {
+        const response = await fetch(`${API_BASE}/topics`, { signal: topicsAbortController.signal });
+        if (!response.ok) throw new Error('Topics API error');
+        const json = await response.json();
+        topicsData = json.topics || [];
+
+        // Update UI panels related to topics
+        updateHeaderTimestamp();
+        renderTopicsTable();
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
+        console.error('Failed to load topics data:', error);
+        showToast('Error de Carga', 'No se pudieron recuperar los temas (topics).', 'error');
+    }
+}
+
+async function fetchDltList() {
+    if (dltListAbortController) {
+        dltListAbortController.abort();
+    }
+    dltListAbortController = new AbortController();
+    try {
+        const response = await fetch(`${API_BASE}/dlt/list`, { signal: dltListAbortController.signal });
+        if (!response.ok) throw new Error('DLT list API error');
+        const json = await response.json();
+        dltData = json.data || json || [];
+
+        // Update UI panels related to DLT console
+        updateHeaderTimestamp();
+        populateDltDropdownFilters();
+        renderDltSummaryStats();
+        renderDltTable();
+
+        // Re-render microservices because DLT list changes might affect the "PROCESANDO" health status of cards
+        renderMicroserviceHealthChecklist();
+        renderMicroservicesView();
+    } catch (error) {
+        if (error.name === 'AbortError') {
+            return; // Quietly ignore intentionally aborted request
+        }
+        console.error('Failed to load DLT errors list:', error);
+        showToast('Error de Carga', 'No se pudieron recuperar los errores DLT.', 'error');
+    }
+}
+
+// Master loader function (runs on startup or manual refresh)
+async function loadAllData() {
+    try {
+        await Promise.all([
+            fetchGlobalMetrics(),
+            fetchTopics(),
+            fetchDltList()
+        ]);
+    } catch (error) {
+        console.error('Failed to load full metrics data:', error);
+    }
+}
+
+function updateHeaderTimestamp() {
+    const txtUpdate = document.getElementById('txt-last-update');
+    if (!txtUpdate) return;
+    const now = new Date();
+    const timeStr = now.toTimeString().split(' ')[0];
+    txtUpdate.textContent = `Actualizado: ${timeStr}`;
+}
+
+// Render Overview tab cards and progress bars (safely handling merged success rate metric)
+function renderDashboardSummary() {
+    if (!globalMetricsData) return;
+
+    // Success rate calculation
+    const successRate = globalMetricsData.overallSuccessRate || 0;
+    
+    // Update the new Success Rate badge if it exists
+    const badgeEl = document.getElementById('lbl-success-percent-badge');
+    if (badgeEl) {
+        badgeEl.textContent = `${successRate.toFixed(1)}%`;
+    }
+    
+    // Support legacy circular gauge if present in DOM (for robustness)
+    const gaugeTextEl = document.getElementById('gauge-percentage-text');
+    if (gaugeTextEl) gaugeTextEl.textContent = `${successRate.toFixed(1)}%`;
+    
+    const gaugeCircleEl = document.getElementById('gauge-progress-circle');
+    if (gaugeCircleEl) {
+        const circumference = 238.8;
+        const offset = circumference - (circumference * successRate) / 100;
+        gaugeCircleEl.style.strokeDashoffset = offset;
+    }
+
+    // Card values update
+    document.getElementById('val-total-received').textContent = formatNum(globalMetricsData.totalMsgReceived);
+    document.getElementById('val-total-success').textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
+    
+    const valSuccessRateEl = document.getElementById('val-success-rate');
+    if (valSuccessRateEl) valSuccessRateEl.textContent = `${successRate.toFixed(2)}%`;
+    
+    document.getElementById('lbl-success-percent').textContent = `${successRate.toFixed(2)}% del tráfico total procesado con éxito.`;
+    document.getElementById('pb-success-rate').style.width = `${successRate}%`;
+
+    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+    document.getElementById('val-total-pending').textContent = formatNum(pendingVal);
+    
+    const totalRec = globalMetricsData.totalMsgReceived || 1;
+    const pendingPercent = Math.min((pendingVal * 100) / totalRec, 100);
+    document.getElementById('pb-pending-rate').style.width = `${pendingPercent}%`;
+
+    const dltRemaining = globalMetricsData.totalMsgDLQRemaining || 0;
+    const dltReprocessed = globalMetricsData.totalMsgReprocessedSuccessfully || 0;
+    const dltTotal = globalMetricsData.totalMsgDLQ || 0;
+
+    document.getElementById('val-total-dlt').textContent = formatNum(dltRemaining);
+    document.getElementById('val-dlt-reprocessed').textContent = `${formatNum(dltReprocessed)} rep.`;
+    document.getElementById('lbl-dlt-historic').textContent = formatNum(dltTotal);
+    document.getElementById('lbl-dlt-topics').textContent = globalMetricsData.totalTopicsDLQ;
+    
+    if (dltRemaining > 0) {
+        document.getElementById('lbl-dlt-subtext').textContent = `${dltRemaining} errores DLT restantes.`;
+        document.getElementById('lbl-dlt-subtext').style.color = 'var(--danger)';
+    } else {
+        document.getElementById('lbl-dlt-subtext').textContent = 'Cero errores DLT pendientes.';
+        document.getElementById('lbl-dlt-subtext').style.color = 'var(--success)';
+    }
+
+    const dltPercent = dltTotal > 0 ? Math.min((dltRemaining * 100) / dltTotal, 100) : 0;
+    document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
+
+    checkMetricIncrements();
+    checkSseAutoClose();
+}
+
+// Check if SSE should be closed automatically (after processing completes)
+function checkSseAutoClose() {
+    if (!globalMetricsData) return;
+
+    const totalReceived = globalMetricsData.totalMsgReceived || 0;
+    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+
+    // Si hay mensajes procesados y ya no hay mensajes pendientes
+    if (totalReceived > 0 && pendingVal === 0) {
+        if (sseSource && !sseAutoCloseTimeout) {
+            console.log("Detección de fin de procesamiento: Iniciando temporizador para cerrar SSE.");
+            // Debounce de 3 segundos para dar tiempo a recibir eventos residuales
+            sseAutoCloseTimeout = setTimeout(() => {
+                // Verificar de nuevo las condiciones
+                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
+                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
+                
+                if (currentReceived > 0 && currentPending === 0 && sseSource) {
+                    console.log("Cerrando conexión SSE automáticamente.");
+                    sseSource.onerror = null; // Desvincular reconexión automática antes de cerrar
+                    sseSource.close();
+                    sseSource = null;
+                    logAction("Monitoreo finalizado. SSE desconectado automáticamente.");
+                    updateActivityStatus('finished');
+                }
+                sseAutoCloseTimeout = null;
+            }, 3000);
+        }
+    } else {
+        // Si vuelven a haber pendientes (por ejemplo, al iniciar un reprocesamiento), cancelamos el timeout
+        if (sseAutoCloseTimeout) {
+            clearTimeout(sseAutoCloseTimeout);
+            sseAutoCloseTimeout = null;
+        }
+    }
+}
+
+// Render microservices health checklist in Overview side-panel
+function renderMicroserviceHealthChecklist() {
+    const container = document.getElementById('container-health-checklist');
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (!globalMetricsData || !globalMetricsData.microservices || globalMetricsData.microservices.length === 0) {
+        container.innerHTML = `
+            <div style="font-size: 0.8rem; color: var(--text-muted); text-align: center; padding: 12px 0;">
+                No hay servicios registrados.
+            </div>
+        `;
+        return;
+    }
+
+    globalMetricsData.microservices.forEach(ms => {
+        const remaining = ms.msgDLQRemaining || 0;
+        
+        let dotClass = 'health-dot-green';
+        let statusText = 'HEALTHY';
+        let statusColor = 'var(--success)';
+        
+        const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+        if (isProcessing) {
+            dotClass = 'health-dot-warning';
+            statusText = 'PROCESANDO';
+            statusColor = 'var(--warning)';
+        } else if (remaining > 0) {
+            dotClass = 'health-dot-red';
+            statusText = `${remaining} DLTs`;
+            statusColor = 'var(--danger)';
+        }
+
+        const item = document.createElement('div');
+        item.className = 'health-item';
+        item.innerHTML = `
+            <div class="health-item-name">
+                <div class="health-dot ${dotClass}"></div>
+                <span>${ms.ms}</span>
+            </div>
+            <span style="font-size: 0.72rem; font-weight: 700; color: ${statusColor}">
+                ${statusText}
+            </span>
+        `;
+        container.appendChild(item);
+    });
+}
+
+// Render Microservices tab
+function renderMicroservicesView() {
+    const container = document.getElementById('container-ms-cards');
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (!globalMetricsData || !globalMetricsData.microservices || globalMetricsData.microservices.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state" style="grid-column: 1 / -1;">
+                <i data-lucide="server" style="width: 48px; height: 48px;"></i>
+                <p>No se encontraron microservicios registrados en el monitor.</p>
+            </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+    }
+
+    globalMetricsData.microservices.forEach(ms => {
+        const card = document.createElement('div');
+        card.className = 'ms-card';
+
+        const rate = ms.successRate || 0;
+        const dltCount = ms.msgDLQRemaining;
+        const isHealthy = dltCount === 0;
+
+        const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+        let cpuIconClass = '';
+        let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
+        
+        let statusBadgeText = isHealthy ? 'SALUDABLE' : 'ALERTA DLT';
+        let statusBadgeClass = isHealthy ? '' : 'ms-badge-danger';
+
+        if (isProcessing) {
+            cpuIconClass = 'pulse-processing-icon';
+            cpuIconColor = 'var(--warning)';
+            statusBadgeText = 'PROCESANDO';
+            statusBadgeClass = 'badge-pulsing-warning';
+        }
+
+        card.innerHTML = `
+            <div class="ms-card-header">
+                <div class="ms-name-section">
+                    <h3>${ms.ms}</h3>
+                    <span class="ms-badge ${statusBadgeClass}">${statusBadgeText}</span>
+                </div>
+                <i data-lucide="cpu" class="${cpuIconClass}" style="color: ${cpuIconColor};"></i>
+            </div>
+            <div class="ms-stats" style="grid-template-columns: repeat(3, 1fr);">
+                <div class="ms-stat-item">
+                    <span class="ms-stat-label">Recibidos</span>
+                    <span class="ms-stat-value">${formatNum(ms.msgReceived)}</span>
+                </div>
+                <div class="ms-stat-item">
+                    <span class="ms-stat-label">Exitosos</span>
+                    <span class="ms-stat-value" style="color: var(--success);">${formatNum(ms.msgSuccess)}</span>
+                </div>
+                <div class="ms-stat-item">
+                    <span class="ms-stat-label">Pendientes</span>
+                    <span class="ms-stat-value">${formatNum(ms.msgPending)}</span>
+                </div>
+                <div class="ms-stat-item" style="grid-column: span 2;">
+                    <span class="ms-stat-label">Éxito Rate</span>
+                    <span class="ms-stat-value" style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}">${rate.toFixed(1)}%</span>
+                </div>
+                <div class="ms-stat-item" style="grid-column: span 1;">
+                    <span class="ms-stat-label">DLT Restante</span>
+                    <span class="ms-stat-value" style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}">${formatNum(dltCount)}</span>
+                </div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+                <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted);">
+                    <span>Tasa de Procesamiento con Éxito</span>
+                    <span>${rate.toFixed(1)}%</span>
+                </div>
+                <div class="progress-bar-container">
+                    <div class="progress-bar-fill progress-bar-success" style="width: ${rate}%"></div>
+                </div>
+            </div>
+            <div class="btn-action-group" style="margin-top: auto;">
+                <button class="btn btn-secondary btn-sm" onclick="filterDltByMs('${ms.ms}')" style="flex-grow: 1;">
+                    <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Ver DLTs
+                </button>
+                <button class="btn btn-primary btn-sm btn-reprocess-ms" onclick="triggerReprocessMS('${ms.ms}', this)" ${dltCount === 0 ? 'disabled' : ''} style="flex-grow: 1;">
+                    <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar
+                </button>
+            </div>
+        `;
+
+        container.appendChild(card);
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Render Topics tab
+function renderTopicsTable() {
+    const tbody = document.getElementById('tbody-topics');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    const query = document.getElementById('input-search-topics').value.toLowerCase().trim();
+    
+    const filteredTopics = topicsData.filter(topic => {
+        return topic.topic.toLowerCase().includes(query) || 
+               (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
+    });
+
+    document.getElementById('lbl-topics-summary').textContent = `Mostrando ${filteredTopics.length} de ${topicsData.length} topics`;
+
+    if (filteredTopics.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="8">
+                    <div class="empty-state">
+                        <i data-lucide="layers" style="width: 40px; height: 40px;"></i>
+                        <p>No se encontraron topics que coincidan con la búsqueda.</p>
+                    </div>
+                </td>
+            </tr>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+    }
+
+    filteredTopics.forEach(topic => {
+        const tr = document.createElement('tr');
+        const rate = topic.successRate || 0;
+        const dltCount = topic.msgDLQRemaining || 0;
+        const totalDlt = topic.msgDLT || 0;
+
+        tr.innerHTML = `
+            <td style="font-weight: 600; color: white;">${topic.topic}</td>
+            <td>
+                <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+                    ${(topic.microservices || []).map(ms => `<span style="background: rgba(255,255,255,0.05); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; border: 1px solid var(--border-color);">${ms}</span>`).join('')}
+                </div>
+            </td>
+            <td>${formatNum(topic.msgReceived)}</td>
+            <td>${formatNum(topic.msgSuccess)}</td>
+            <td>${formatNum(topic.msgPending)}</td>
+            <td>
+                <span style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}; font-weight: ${dltCount > 0 ? '700' : '400'}">
+                    ${dltCount}
+                </span>
+                <span style="color: var(--text-muted); font-size: 0.75rem;">/ ${totalDlt}</span>
+            </td>
+            <td>
+                <span style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}; font-weight: 700;">
+                    ${rate.toFixed(1)}%
+                </span>
+            </td>
+            <td>
+                <div class="btn-action-group">
+                    <button class="btn btn-secondary btn-sm" onclick="filterDltByTopic('${topic.topic}')">
+                        <i data-lucide="eye" style="width: 12px; height: 12px;"></i> Ver DLTs
+                    </button>
+                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessTopic('${topic.topic}', this)" ${dltCount === 0 ? 'disabled' : ''}>
+                        <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
+                    </button>
+                </div>
+            </td>
+        `;
+
+        tbody.appendChild(tr);
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Fill DLT Filters options
+function populateDltDropdownFilters() {
+    const selectMs = document.getElementById('select-filter-dlt-ms');
+    const selectTopic = document.getElementById('select-filter-dlt-topic');
+    const selectType = document.getElementById('select-filter-dlt-type');
+
+    if (!selectMs || !selectTopic || !selectType) return;
+
+    const currentMsValue = selectMs.value;
+    const currentTopicValue = selectTopic.value;
+    const currentTypeValue = selectType.value;
+
+    const msSet = new Set();
+    const topicSet = new Set();
+    const typeSet = new Set();
+
+    dltData.forEach(dlt => {
+        if (dlt.microservice) msSet.add(dlt.microservice);
+        if (dlt.topic) topicSet.add(dlt.topic);
+        if (dlt.errorType) typeSet.add(dlt.errorType);
+    });
+
+    selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+    Array.from(msSet).sort().forEach(ms => {
+        selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
+    });
+
+    selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+    Array.from(topicSet).sort().forEach(topic => {
+        selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+    });
+
+    selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
+    Array.from(typeSet).sort().forEach(type => {
+        selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
+    });
+}
+
+// DLT Summary Cards calculations
+function renderDltSummaryStats() {
+    let pending = 0;
+    let success = 0;
+    let failed = 0;
+
+    dltData.forEach(d => {
+        if (d.reprocessedSuccessfully) {
+            success++;
+        } else if (d.lastReprocessResult === 'IN_PROGRESS') {
+            // Treat in-progress as pending for stats or keep separate
+            pending++;
+        } else if (d.reprocessCount > 0) {
+            failed++;
+        } else {
+            pending++;
+        }
+    });
+
+    document.getElementById('lbl-dlt-stat-pending').textContent = pending;
+    document.getElementById('lbl-dlt-stat-success').textContent = success;
+    document.getElementById('lbl-dlt-stat-failed').textContent = failed;
+    document.getElementById('lbl-dlt-stat-total').textContent = dltData.length;
+}
+
+// Render DLT Console list (includes preservation of selections and detail expansions)
+function renderDltTable() {
+    const tbody = document.getElementById('tbody-dlt');
+    if (!tbody) return;
+    const chkAll = document.getElementById('chk-select-all');
+    
+    chkAll.checked = false;
+
+    const searchQuery = document.getElementById('input-search-dlt').value.toLowerCase().trim();
+    const msFilter = document.getElementById('select-filter-dlt-ms').value;
+    const topicFilter = document.getElementById('select-filter-dlt-topic').value;
+    const statusFilter = document.getElementById('select-filter-dlt-status').value;
+    const typeFilter = document.getElementById('select-filter-dlt-type').value;
+
+    const filteredDlt = dltData.filter(dlt => {
+        const matchesMs = !msFilter || dlt.microservice === msFilter;
+        const matchesTopic = !topicFilter || dlt.topic === topicFilter;
+        const matchesType = !typeFilter || dlt.errorType === typeFilter;
+        
+        let status = 'PENDING';
+        if (dlt.reprocessedSuccessfully) {
+            status = 'SUCCESS';
+        } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
+            status = 'IN_PROGRESS';
+        } else if (dlt.reprocessCount > 0) {
+            status = 'FAILED';
+        }
+        const matchesStatus = !statusFilter || status === statusFilter;
+
+        const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType} ${dlt.originalValue}`.toLowerCase();
+        const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
+
+        return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
+    });
+
+    tbody.innerHTML = '';
+
+    if (filteredDlt.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="9">
+                    <div class="empty-state">
+                        <i data-lucide="terminal" style="width: 48px; height: 48px;"></i>
+                        <p>No hay errores DLT que coincidan con los filtros.</p>
+                    </div>
+                </td>
+            </tr>
+        `;
+        updateDltBulkBar();
+        if (window.lucide) lucide.createIcons();
+        return;
+    }
+
+    filteredDlt.forEach(dlt => {
+        const tr = document.createElement('tr');
+        tr.id = `dlt-row-${dlt.dltId}`;
+
+        let statusClass = 'badge-status-pending';
+        let statusText = 'PENDING';
+        
+        if (dlt.reprocessedSuccessfully) {
+            statusClass = 'badge-status-success';
+            statusText = 'SUCCESS';
+        } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
+            statusClass = 'badge-status-inprogress';
+            statusText = 'IN_PROGRESS';
+        } else if (dlt.reprocessCount > 0) {
+            statusClass = 'badge-status-failed';
+            statusText = 'FAILED';
+        }
+
+        const retryWarning = dlt.reprocessCount >= 3 ? `<span class="badge-retry-warn" title="Alerta: Múltiples intentos fallidos">ALERT</span>` : '';
+        const isSelected = selectedDltIds.has(dlt.dltId);
+
+        if (expandedDltIds.has(dlt.dltId)) {
+            tr.className = 'expanded-row-details';
+        }
+
+        tr.innerHTML = `
+            <td>
+                <label class="checkbox-container">
+                    <input type="checkbox" class="tbody-chk-dlt" data-id="${dlt.dltId}" ${isSelected ? 'checked' : ''} onchange="toggleDltSelection(this, ${dlt.dltId})">
+                    <span class="checkbox-custom"><i data-lucide="check"></i></span>
+                </label>
+            </td>
+            <td><strong style="color: var(--primary)">#${dlt.dltId}</strong></td>
+            <td>${dlt.microservice || 'N/A'}</td>
+            <td>${dlt.topic}</td>
+            <td><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.controlSenseId || 'N/A'}</code></td>
+            <td>
+                <span style="color: #fda4af; background: rgba(225, 29, 72, 0.1); border: 1px solid rgba(225, 29, 72, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 500;">
+                    ${shortenErrorType(dlt.errorType)}
+                </span>
+            </td>
+            <td style="text-align: center; font-weight: 700;">
+                ${dlt.reprocessCount} ${retryWarning}
+            </td>
+            <td>
+                <span class="badge-status ${statusClass}">
+                    ${statusText}
+                </span>
+            </td>
+            <td>
+                <div class="btn-action-group">
+                    <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
+                        <i data-lucide="info" style="width: 14px; height: 14px;"></i>
+                    </button>
+                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                        <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
+                    </button>
+                </div>
+            </td>
+        `;
+
+        tbody.appendChild(tr);
+
+        if (expandedDltIds.has(dlt.dltId)) {
+            renderDetailsRow(dlt.dltId, tr);
+        }
+    });
+
+    const allChecked = filteredDlt.every(d => selectedDltIds.has(d.dltId));
+    chkAll.checked = allChecked && filteredDlt.length > 0;
+
+    updateDltBulkBar();
+    if (window.lucide) lucide.createIcons();
+}
+
+// Toggle checkbox selection state
+window.toggleDltSelection = function(chkElement, dltId) {
+    if (chkElement.checked) {
+        selectedDltIds.add(dltId);
+    } else {
+        selectedDltIds.delete(dltId);
+    }
+    updateDltBulkBar();
+};
+
+// Show/hide bulk operations bar
+function updateDltBulkBar() {
+    const bulkBar = document.getElementById('bar-dlt-bulk');
+    const lblCount = document.getElementById('lbl-selected-count');
+
+    if (bulkBar && lblCount) {
+        if (selectedDltIds.size > 0) {
+            bulkBar.style.display = 'flex';
+            lblCount.textContent = `${selectedDltIds.size} seleccionados`;
+        } else {
+            bulkBar.style.display = 'none';
+        }
+    }
+}
+
+// Toggle detail expansion row
+window.toggleDltRowDetails = function(dltId) {
+    const masterRow = document.getElementById(`dlt-row-${dltId}`);
+    let detailsRow = document.getElementById(`dlt-details-row-${dltId}`);
+
+    if (detailsRow) {
+        detailsRow.remove();
+        masterRow.classList.remove('expanded-row-details');
+        expandedDltIds.delete(dltId);
+        return;
+    }
+
+    expandedDltIds.add(dltId);
+    masterRow.classList.add('expanded-row-details');
+    renderDetailsRow(dltId, masterRow);
+    if (window.lucide) lucide.createIcons();
+};
+
+// Helper to physically render detail rows in table DOM
+function renderDetailsRow(dltId, masterRowElement) {
+    const dlt = dltData.find(item => item.dltId === dltId);
+    if (!dlt) return;
+
+    const detailsRow = document.createElement('tr');
+    detailsRow.id = `dlt-details-row-${dltId}`;
+    detailsRow.className = 'expanded-row-details';
+
+    let formattedPayload = dlt.originalValue;
+    try {
+        const parsed = JSON.parse(dlt.originalValue);
+        formattedPayload = JSON.stringify(parsed, null, 4);
+    } catch(e) {}
+
+    detailsRow.innerHTML = `
+        <td colspan="9">
+            <div class="details-container">
+                <div class="details-grid">
+                    <div class="detail-block">
+                        <label>Error Type Full Class</label>
+                        <span style="font-size: 0.85rem; color: #f43f5e; font-weight: 500; word-break: break-all;">${dlt.errorType}</span>
+                    </div>
+                    <div class="detail-block">
+                        <label>Historial de Reprocesamiento</label>
+                        <span style="font-size: 0.85rem;">
+                            Intentos: <strong>${dlt.reprocessCount}</strong> | 
+                            Último intento: <strong>${dlt.lastReprocessedAt ? formatDatetime(dlt.lastReprocessedAt) : 'Ninguno'}</strong> | 
+                            Resultado: <strong style="color: ${dlt.reprocessedSuccessfully ? 'var(--success)' : 'var(--danger)'}">${dlt.lastReprocessResult || 'Ninguno'}</strong>
+                        </span>
+                    </div>
+                </div>
+                <div class="detail-block">
+                    <label>Mensaje de Excepción</label>
+                    <div class="error-message-block">
+                        ${dlt.errorMessage}
+                    </div>
+                </div>
+                <div class="detail-block" style="position: relative;">
+                    <label>Payload Original (JSON/Mensaje)</label>
+                    <div class="payload-container">
+                        <button class="btn-copy" onclick="copyTextToClipboard(this, \`${dlt.originalValue.replace(/`/g, '\\`').replace(/\$/g, '\\$')}\`)" title="Copiar Payload">
+                            <i data-lucide="copy" style="width: 14px; height: 14px;"></i>
+                        </button>
+                        <pre><code>${escapeHtml(formattedPayload)}</code></pre>
+                    </div>
+                </div>
+            </div>
+        </td>
+    `;
+
+    masterRowElement.parentNode.insertBefore(detailsRow, masterRowElement.nextSibling);
+}
+
+// Navigation filter wrappers
+window.filterDltByMs = function(msName) {
+    document.querySelector('.menu-item[data-target="view-dlt"]').click();
+    document.getElementById('select-filter-dlt-ms').value = msName;
+    document.getElementById('select-filter-dlt-topic').value = '';
+    document.getElementById('select-filter-dlt-status').value = '';
+    document.getElementById('select-filter-dlt-type').value = '';
+    renderDltTable();
+};
+
+window.filterDltByTopic = function(topicName) {
+    document.querySelector('.menu-item[data-target="view-dlt"]').click();
+    document.getElementById('select-filter-dlt-ms').value = '';
+    document.getElementById('select-filter-dlt-topic').value = topicName;
+    document.getElementById('select-filter-dlt-status').value = '';
+    document.getElementById('select-filter-dlt-type').value = '';
+    renderDltTable();
+};
+
+// Individual reprocess call
+window.triggerReprocessSingle = function(dltId, btn) {
+    toggleButtonLoading(btn, true);
+    showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
+    logAction(`Enviando reprocesar DLT individual #${dltId}...`);
+    
+    const startTime = Date.now();
+    fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
+        .then(res => res.json())
+        .then(response => {
+            const elapsed = Date.now() - startTime;
+            const delay = Math.max(0, 400 - elapsed);
+            setTimeout(() => {
+                toggleButtonLoading(btn, false);
+                if (response.success) {
+                    showToast('Reproceso Iniciado', `Se ha solicitado el reprocesamiento del DLT #${dltId}.`, 'success');
+                    logAction(`Solicitud de reproceso enviada para DLT #${dltId}.`);
+                } else {
+                    if (response.errorCode === 'ALREADY_REPROCESSED') {
+                        showToast('Ya Reprocesado', response.message || `El DLT #${dltId} ya fue reprocesado con éxito.`, 'warning');
+                        logAction(`DLT #${dltId} ya había sido reprocesado.`);
+                    } else {
+                        showToast('Error de Reproceso', response.message || `Error al procesar DLT #${dltId}`, 'error');
+                        logAction(`Fallo al reprocesar DLT #${dltId}. Motivo: ${response.message || 'Error Desconocido'}`);
+                    }
+                }
+                // Don't wait for SSE, refresh instantly to reflect locally
+                fetchGlobalMetrics();
+                fetchTopics();
+                fetchDltList();
+            }, delay);
+        })
+        .catch(err => {
+            const elapsed = Date.now() - startTime;
+            const delay = Math.max(0, 400 - elapsed);
+            setTimeout(() => {
+                toggleButtonLoading(btn, false);
+                showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
+            }, delay);
+        });
+};
+
+window.triggerReprocessMS = function(msName, btn) {
+    showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
+    reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
+};
+
+window.triggerReprocessTopic = function(topicName, btn) {
+    showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
+    reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
+};
+
+// Reprocess dynamic batch executor
+function reprocessBatch(requestPayload, btn) {
+    toggleButtonLoading(btn, true);
+    showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
+    logAction(`Iniciando lote de reproceso - Tipo: ${requestPayload.type} ${requestPayload.name || ''}`);
+    
+    const startTime = Date.now();
+    fetch(`${API_BASE}/dlt/reprocess/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestPayload)
+    })
+    .then(res => res.json())
+    .then(response => {
+        const elapsed = Date.now() - startTime;
+        const delay = Math.max(0, 400 - elapsed);
+        setTimeout(() => {
+            toggleButtonLoading(btn, false);
+            if (response.success && response.data) {
+                const result = response.data;
+                const toastTitle = requestPayload.type === 'MICROSERVICE' ? 'Lote enviado con éxito a reprocesar' : 'Lote Completado';
+                showToast(toastTitle, `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
+                logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
+                
+                if (requestPayload.type === 'IDS') {
+                    selectedDltIds.clear();
+                }
+            } else {
+                showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
+            }
+            // Don't wait for SSE, refresh instantly to reflect locally
+            fetchGlobalMetrics();
+            fetchTopics();
+            fetchDltList();
+        }, delay);
+    })
+    .catch(err => {
+        const elapsed = Date.now() - startTime;
+        const delay = Math.max(0, 400 - elapsed);
+        setTimeout(() => {
+            toggleButtonLoading(btn, false);
+            showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
+        }, delay);
+    });
+}
+
+// File download helper
+function downloadFile(content, fileName, contentType) {
+    const a = document.createElement("a");
+    const file = new Blob([content], { type: contentType });
+    a.href = URL.createObjectURL(file);
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+// Float notification Toast helper
+function showToast(title, message, type = 'info') {
+    const wrapper = document.getElementById('toast-wrapper');
+    if (!wrapper) return;
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+
+    let iconName = 'info';
+    if (type === 'success') iconName = 'check-circle-2';
+    if (type === 'warning') iconName = 'alert-circle';
+    if (type === 'error') iconName = 'x-circle';
+
+    toast.innerHTML = `
+        <i data-lucide="${iconName}"></i>
+        <div class="toast-content">
+            <div class="toast-title">${title}</div>
+            <div class="toast-message">${message}</div>
+        </div>
+        <div class="toast-close"><i data-lucide="x"></i></div>
+    `;
+
+    wrapper.appendChild(toast);
+    if (window.lucide) lucide.createIcons();
+
+    setTimeout(() => toast.classList.add('show'), 10);
+
+    toast.querySelector('.toast-close').addEventListener('click', () => {
+        toast.classList.remove('show');
+        setTimeout(() => toast.remove(), 300);
+    });
+
+    setTimeout(() => {
+        if (toast.parentNode) {
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 300);
+        }
+    }, 6000);
+}
+
+// Copy text clipboard helper
+window.copyTextToClipboard = function(btnElement, text) {
+    navigator.clipboard.writeText(text).then(() => {
+        const prevHtml = btnElement.innerHTML;
+        btnElement.innerHTML = '<i data-lucide="check" style="width: 14px; height: 14px; color: var(--success);"></i>';
+        if (window.lucide) lucide.createIcons();
+        showToast('Copiado', 'Payload copiado al portapapeles.', 'info');
+        
+        setTimeout(() => {
+            btnElement.innerHTML = prevHtml;
+            if (window.lucide) lucide.createIcons();
+        }, 1500);
+    }).catch(err => {
+        showToast('Error', 'No se pudo copiar el texto.', 'error');
+    });
+};
+
+// Utility formatters & sanitizers
+function formatNum(num) {
+    return (num || 0).toLocaleString();
+}
+
+function formatDatetime(dtString) {
+    try {
+        const date = new Date(dtString);
+        if (isNaN(date.getTime())) return dtString;
+        return date.toLocaleString();
+    } catch(e) {
+        return dtString;
+    }
+}
+
+function shortenErrorType(type) {
+    if (!type) return 'Error';
+    const parts = type.split('.');
+    return parts[parts.length - 1];
+}
+
+// HTML escaping to prevent script injection in raw values
+function escapeHtml(text) {
+    if (!text) return '';
+    return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+}

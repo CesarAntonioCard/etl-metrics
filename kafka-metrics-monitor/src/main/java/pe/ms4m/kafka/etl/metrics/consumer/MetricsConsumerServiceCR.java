@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
 import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
+import pe.ms4m.kafka.etl.metrics.service.SseService;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -24,6 +25,7 @@ public class MetricsConsumerServiceCR {
 
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
+    private final SseService sseService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     @KafkaListener(topics = "metrics.received", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
@@ -60,6 +62,7 @@ public class MetricsConsumerServiceCR {
                 log.info("Parsed: microservice={}, topic={}", microservice, topic);
 
                 metricsRepository.incrementReceived(microservice, topic, originalTypeHeaderIdSave);
+                sseService.broadcast("received", microservice);
                 ack.acknowledge();
 
             } catch (Exception e) {
@@ -94,9 +97,10 @@ public class MetricsConsumerServiceCR {
 
             // Increment counter success
             metricsRepository.incrementSuccess(microservice, topic, originalTypeHeaderId);
+            sseService.broadcast("success", microservice);
 
             // Verify if there is a dlt-id header
-            Long dltId = null;
+            Long dltId;
             Header dltIdHeader = record.headers().lastHeader("dlt-id");
             if (dltIdHeader != null) {
                 dltId = Long.valueOf(new String(dltIdHeader.value()));
@@ -130,7 +134,7 @@ public class MetricsConsumerServiceCR {
             errorType = errorType != null && errorType.length() > 700 ? errorType.substring(0, 699) : errorType;
             boolean printTextCSId = node.get("printTextCSId").asBoolean();
             String valueRowC4MIdentifier = node.has("controlSenseId") ? node.get("controlSenseId").asText() : null;
-            Long timestamp = node.get("timestamp").asLong();
+            long timestamp = node.get("timestamp").asLong();
 
             log.warn("DLT event: microservice={}, topic={}, errorType={}, csid={}",
                     microservice, topic, errorType, valueRowC4MIdentifier);
@@ -193,6 +197,7 @@ public class MetricsConsumerServiceCR {
             String errorMessageUpdated =  String.format("[dtl-id: %s] %s", errorDLTSaved.getId(), errorDLTSaved.getErrorMessage());
             errorDLTSaved.setErrorMessage(errorMessageUpdated);
             dltErrorsRepository.save(errorDLTSaved);
+            sseService.broadcast("dlt", microservice);
 
             ack.acknowledge();
 

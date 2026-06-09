@@ -20,6 +20,7 @@ import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
+import pe.ms4m.kafka.etl.metrics.service.SseService;
 
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +35,17 @@ public class MetricsController {
 
     private final MetricsQueryService metricsQueryService;
     private final DltReprocessService dltReprocessService;
+    private final SseService sseService;
+
+    @GetMapping(value = "/sse", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribeSse() {
+        return sseService.subscribe();
+    }
+
+    @GetMapping
+    public void redirectToDashboard(jakarta.servlet.http.HttpServletRequest request, jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        response.sendRedirect(request.getContextPath() + "/index.html");
+    }
 
     /**
      * Global metrics view: summary of all microservices
@@ -85,8 +97,8 @@ public class MetricsController {
             @ApiResponse(responseCode = "500", description = "Internal error")
     })
     @GetMapping("/topics")
-    public ResponseEntity<ResponseTopicsDTO> getAllTopicsContainDLT(@RequestParam(name = "with-dlt", required = false) Boolean withtDlt) {
-        ResponseTopicsDTO topics = Optional.ofNullable(withtDlt)
+    public ResponseEntity<ResponseTopicsDTO> getAllTopicsContainDLT(@RequestParam(name = "with-dlt", required = false) Boolean withDlt) {
+        ResponseTopicsDTO topics = Optional.ofNullable(withDlt)
                 .map(metricsQueryService::getAllTopicsByContainDLT)
                 .orElseGet(metricsQueryService::getAllTopics);
 
@@ -124,6 +136,7 @@ public class MetricsController {
     @DeleteMapping("/reset")
     public ResponseEntity<ApiDtoResponse<Void>> getStatusDLTMessages() {
         metricsQueryService.resetAllMetrics();
+        sseService.broadcast("reset", "all");
         ApiDtoResponse<Void> response = ApiDtoResponse.success(null, "All metrics and DLT errors have been reset");
         log.warn("ALL METRICS HAVE BEEN RESET via API");
         return ResponseEntity.ok(response);
@@ -259,6 +272,15 @@ public class MetricsController {
             @RequestParam(required = false) String microservice) {
         List<DltStatusDTO> list = metricsQueryService.getDltErrors(topic, microservice);
         return ResponseEntity.ok(ApiDtoResponse.success(list));
+    }
+
+    @ExceptionHandler({
+        org.apache.catalina.connector.ClientAbortException.class,
+        org.springframework.web.context.request.async.AsyncRequestNotUsableException.class
+    })
+    @ResponseStatus(org.springframework.http.HttpStatus.OK)
+    public void handleClientDisconnect(Exception ex) {
+        log.info("SSE client disconnected voluntarily or connection was closed: {}", ex.getMessage());
     }
 
 }

@@ -29,6 +29,7 @@ public class DltReprocessService {
     private final KafkaTemplate<String, byte[]> kafkaTemplate;
 
     private final DltErrorsRepository dltErrorsRepository;
+    private final SseService sseService;
 
     public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
 
@@ -74,6 +75,9 @@ public class DltReprocessService {
 
             // Send reprocessed message
             kafkaTemplate.send(record);
+
+            // Broadcast reprocess event
+            sseService.broadcast("reprocess", errorDLTId);
 
             // Build response
             ReprocessResult result = ReprocessResult.builder()
