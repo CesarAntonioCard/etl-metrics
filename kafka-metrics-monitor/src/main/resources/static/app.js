@@ -199,6 +199,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (run.status === 'PROCESANDO' || run.status === 'PAUSADO') {
             run.status = 'DESCONECTADO';
             run.endTime = new Date().toISOString();
+            run.lastUpdated = new Date().toISOString();
             modifiedRuns = true;
         }
     });
@@ -779,6 +780,7 @@ function pauseSSE(logMessage = "Monitoreo pausado por el usuario.") {
     if (activeLevelRun) {
         activeLevelRun.status = 'PAUSADO';
         activeLevelRun.pausedTime = new Date().toISOString();
+        activeLevelRun.lastUpdated = new Date().toISOString();
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
         updateLiveInfoPanel();
         renderLevelSummaryTable();
@@ -807,6 +809,7 @@ function resumeSSE() {
     if (activeLevelRun) {
         activeLevelRun.status = 'PROCESANDO';
         activeLevelRun.pausedTime = null;
+        activeLevelRun.lastUpdated = new Date().toISOString();
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
         updateLiveInfoPanel();
         renderLevelSummaryTable();
@@ -2487,77 +2490,12 @@ function initLevelFlowControls() {
     updateLiveInfoPanel();
 }
 
-function triggerLevelSelectionConfirmation(levelName) {
-    // If they selected the currently active level, do nothing
-    if (activeLevelRun && activeLevelRun.level === levelName) {
-        return;
-    }
-
-    showConfirmModal(
-        'Confirmar Emisión de Datos',
-        `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`,
-        'info',
-        'Empezar',
-        'Cancelar'
-    ).then((confirmed) => {
-        if (confirmed) {
-            startLevelEmission(levelName);
-        } else {
-            // Restore select
-            const selectLevelFlow = document.getElementById('select-level-flow');
-            if (selectLevelFlow) {
-                selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
-            }
-            logAction("Emisión de datos cancelada por el usuario.");
-        }
-    });
-}
-
-function startLevelEmission(levelName) {
-    logAction(`Iniciando emisión de datos para ${levelName}...`);
-
-    // If there is an active level run already, stop it first
-    if (activeLevelRun) {
-        stopActiveLevelRun('DESCONECTADO');
-    }
-
-    // Calculate version name
-    const pastRuns = levelRuns.filter(r => r.level === levelName);
-    const versionName = pastRuns.length === 0 ? levelName : `${levelName} (Versión ${pastRuns.length + 1})`;
-
-    // Connect SSE
-    connectSSE();
-
-    // Create new run
-    const startTime = new Date();
-    activeLevelRun = {
-        id: Date.now(),
-        level: levelName,
-        versionName: versionName,
-        startTime: startTime.toISOString(),
-        endTime: null,
-        duration: 0,
-        status: 'PROCESANDO'
-    };
-
-    levelRuns.unshift(activeLevelRun);
-    localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
-
-    // Show sidebar tab
-    const sidebarTab = document.getElementById('menu-item-level-summary-container');
-    if (sidebarTab) {
-        sidebarTab.style.display = 'block';
-    }
-
-    // Render tables and panels
-    renderLevelSummaryTable();
-    updateLiveInfoPanel();
-
-    // Start live duration counter
+function startActiveLevelTimer() {
     if (activeLevelIntervalId) clearInterval(activeLevelIntervalId);
     activeLevelIntervalId = setInterval(() => {
         if (activeLevelRun && activeLevelRun.status === 'PROCESANDO') {
             activeLevelRun.duration = (activeLevelRun.duration || 0) + 1;
+            activeLevelRun.lastUpdated = new Date().toISOString();
             const elapsed = activeLevelRun.duration;
             
             // Update live panel
@@ -2576,6 +2514,136 @@ function startLevelEmission(levelName) {
             localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
         }
     }, 1000);
+}
+
+function reopenLevelRun(runToReopen) {
+    logAction(`Reabriendo emisión de datos para ${runToReopen.versionName}...`);
+
+    // If there is an active level run already, stop it first as PAUSADO instead of DESCONECTADO
+    if (activeLevelRun) {
+        if (activeLevelRun.status === 'PROCESANDO') {
+            activeLevelRun.pausedTime = new Date().toISOString();
+            activeLevelRun.lastUpdated = new Date().toISOString();
+        }
+        stopActiveLevelRun('PAUSADO');
+    }
+
+    // Set active run to this past run
+    activeLevelRun = runToReopen;
+    activeLevelRun.status = 'PROCESANDO';
+    activeLevelRun.endTime = null;
+    activeLevelRun.pausedTime = null;
+    activeLevelRun.lastUpdated = new Date().toISOString();
+
+    // Connect SSE
+    connectSSE();
+
+    // Show sidebar tab
+    const sidebarTab = document.getElementById('menu-item-level-summary-container');
+    if (sidebarTab) {
+        sidebarTab.style.display = 'block';
+    }
+
+    // Render tables and panels
+    renderLevelSummaryTable();
+    updateLiveInfoPanel();
+
+    // Start live duration counter
+    startActiveLevelTimer();
+
+    showToast('Emisión Reabierta', `Continuando: ${runToReopen.versionName}`, 'success');
+}
+
+function triggerLevelSelectionConfirmation(levelName) {
+    // If they selected the currently active level, do nothing
+    if (activeLevelRun && activeLevelRun.level === levelName) {
+        return;
+    }
+
+    const pastRuns = levelRuns.filter(r => r.level === levelName);
+    if (pastRuns.length > 0) {
+        showConfirmModal(
+            'Nivel Ya Procesado',
+            `Se está seleccionando un nivel ya procesado: "${levelName}". ¿Deseas reabrir la última versión ("${pastRuns[0].versionName}") para continuar desde donde se quedó, o crear un nuevo bloque asociado al mismo?`,
+            'warning',
+            'Reabrir y Continuar',
+            'Crear Nuevo Bloque'
+        ).then((confirmed) => {
+            if (confirmed) {
+                reopenLevelRun(pastRuns[0]);
+            } else {
+                startLevelEmission(levelName);
+            }
+        });
+    } else {
+        showConfirmModal(
+            'Confirmar Emisión de Datos',
+            `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`,
+            'info',
+            'Empezar',
+            'Cancelar'
+        ).then((confirmed) => {
+            if (confirmed) {
+                startLevelEmission(levelName);
+            } else {
+                // Restore select
+                const selectLevelFlow = document.getElementById('select-level-flow');
+                if (selectLevelFlow) {
+                    selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
+                }
+                logAction("Emisión de datos cancelada por el usuario.");
+            }
+        });
+    }
+}
+
+function startLevelEmission(levelName) {
+    logAction(`Iniciando emisión de datos para ${levelName}...`);
+
+    // If there is an active level run already, stop it first as PAUSADO instead of DESCONECTADO
+    if (activeLevelRun) {
+        if (activeLevelRun.status === 'PROCESANDO') {
+            activeLevelRun.pausedTime = new Date().toISOString();
+            activeLevelRun.lastUpdated = new Date().toISOString();
+        }
+        stopActiveLevelRun('PAUSADO');
+    }
+
+    // Calculate version name
+    const pastRuns = levelRuns.filter(r => r.level === levelName);
+    const versionName = pastRuns.length === 0 ? levelName : `${levelName} (Versión ${pastRuns.length + 1})`;
+
+    // Connect SSE
+    connectSSE();
+
+    // Create new run
+    const startTime = new Date();
+    activeLevelRun = {
+        id: Date.now(),
+        level: levelName,
+        versionName: versionName,
+        startTime: startTime.toISOString(),
+        endTime: null,
+        duration: 0,
+        status: 'PROCESANDO',
+        lastUpdated: startTime.toISOString()
+    };
+
+    levelRuns.unshift(activeLevelRun);
+    localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+
+    // Show sidebar tab
+    const sidebarTab = document.getElementById('menu-item-level-summary-container');
+    if (sidebarTab) {
+        sidebarTab.style.display = 'block';
+    }
+
+    // Render tables and panels
+    renderLevelSummaryTable();
+    updateLiveInfoPanel();
+
+    // Start live duration counter
+    startActiveLevelTimer();
 
     showToast('Emisión Iniciada', `Procesando: ${versionName}`, 'success');
 }
@@ -2589,6 +2657,7 @@ function stopActiveLevelRun(finalStatus = 'COMPLETADO') {
     if (activeLevelRun) {
         activeLevelRun.endTime = activeLevelRun.pausedTime || new Date().toISOString();
         activeLevelRun.status = finalStatus;
+        activeLevelRun.lastUpdated = new Date().toISOString();
         
         // Save state
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
@@ -2670,7 +2739,7 @@ function renderLevelSummaryTable() {
     if (levelRuns.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="5">
+                <td colspan="6">
                     <div class="empty-state">
                         <i data-lucide="bar-chart-2" style="width: 48px; height: 48px;"></i>
                         <p>No hay historial de procesamiento registrado.</p>
@@ -2682,12 +2751,20 @@ function renderLevelSummaryTable() {
         return;
     }
 
+    // Sort levelRuns in-place by lastUpdated (or startTime as fallback) descending
+    levelRuns.sort((a, b) => {
+        const timeA = new Date(a.lastUpdated || a.startTime).getTime();
+        const timeB = new Date(b.lastUpdated || b.startTime).getTime();
+        return timeB - timeA;
+    });
+
     levelRuns.forEach(run => {
         const tr = document.createElement('tr');
         
         const startText = formatDatetime(run.startTime);
         const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
         const durationText = formatDurationSecs(run.duration);
+        const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
         
         let statusClass = 'badge-status-failed'; // default fallback
         if (run.status === 'COMPLETADO') {
@@ -2703,6 +2780,7 @@ function renderLevelSummaryTable() {
             <td>${startText}</td>
             <td>${endText}</td>
             <td id="duration-val-${run.id}">${durationText}</td>
+            <td>${lastUpdatedText}</td>
             <td>
                 <span class="badge-status ${statusClass}">
                     ${run.status}
