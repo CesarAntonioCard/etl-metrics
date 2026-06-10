@@ -8,18 +8,71 @@ const API_BASE = window.location.protocol === 'file:'
     : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
 
 
+// Intercept global fetch to show loader overlay only for database reset request
+(function() {
+    const originalFetch = window.fetch;
+
+    function showGlobalLoader(show, message = 'Cargando datos del servidor...') {
+        const loader = document.getElementById('global-loader');
+        if (loader) {
+            const textEl = loader.querySelector('.global-loader-text');
+            if (textEl) {
+                textEl.textContent = message;
+            }
+            if (show) {
+                loader.classList.add('show');
+            } else {
+                loader.classList.remove('show');
+            }
+        }
+    }
+
+    window.fetch = async function(...args) {
+        const isReset = args[0] && typeof args[0] === 'string' && args[0].includes('/reset');
+        
+        if (isReset) {
+            showGlobalLoader(true, 'Limpiando datos del servidor...');
+        }
+
+        try {
+            const response = await originalFetch(...args);
+            return response;
+        } finally {
+            if (isReset) {
+                showGlobalLoader(false);
+            }
+        }
+    };
+})();
+
+
 // Local cache / state
 let globalMetricsData = null;
 let topicsData = [];
 let dltData = [];
 let refreshIntervalId = null;
 let sseSource = null;
+let dltCurrentPage = 1;
+let dltPageSize = 25;
+let topicsCurrentPage = 1;
+let topicsPageSize = 10;
+let topicsSortKey = 'topic';
+let topicsSortDir = 'asc';
 
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
 let topicsAbortController = null;
 let dltListAbortController = null;
 let sseAutoCloseTimeout = null;
+let sseKeepAliveExplicit = false;
+let sseInactivityTimeoutId = null;
+let sseDisconnectCountdownTimeoutId = null;
+let currentModalCleanup = null;
+let sseInactivityCountdownInterval = null;
+let sseConnectionLossCountdownInterval = null;
+let sseConnectionLossTimeoutId = null;
+let isShowingInactivityModal = false;
+let isShowingConnectionLossModal = false;
 
 // Activity detection state
 let lastTotalReceived = null;
@@ -131,7 +184,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info') {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null) {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -146,21 +199,23 @@ function showConfirmModal(title, message, type = 'info') {
         msgEl.textContent = message;
 
         btnAction.className = 'btn btn-sm';
+        btnCancel.textContent = cancelText || 'Cancelar';
+
         if (type === 'danger') {
             btnAction.classList.add('btn-danger');
-            btnAction.textContent = 'Eliminar';
+            btnAction.textContent = actionText || 'Eliminar';
             iconBg.style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
             iconBg.style.color = 'var(--danger)';
             icon.setAttribute('data-lucide', 'alert-triangle');
         } else if (type === 'warning') {
             btnAction.classList.add('btn-primary');
-            btnAction.textContent = 'Proceder';
+            btnAction.textContent = actionText || 'Proceder';
             iconBg.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
             iconBg.style.color = 'var(--warning)';
             icon.setAttribute('data-lucide', 'alert-circle');
         } else {
             btnAction.classList.add('btn-primary');
-            btnAction.textContent = 'Confirmar';
+            btnAction.textContent = actionText || 'Confirmar';
             iconBg.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
             iconBg.style.color = 'var(--primary)';
             icon.setAttribute('data-lucide', 'help-circle');
@@ -183,8 +238,11 @@ function showConfirmModal(title, message, type = 'info') {
 
             btnAction.onclick = null;
             btnCancel.onclick = null;
+            currentModalCleanup = null;
             resolve(result);
         }
+
+        currentModalCleanup = cleanup;
 
         btnAction.onclick = () => cleanup(true);
         btnCancel.onclick = () => cleanup(false);
@@ -201,17 +259,19 @@ function initControlListeners() {
     });
 
     // Force refresh
-    document.getElementById('btn-force-refresh').addEventListener('click', () => {
-        const btn = document.getElementById('btn-force-refresh');
-        btn.style.transform = 'rotate(360deg)';
-        btn.style.transition = 'transform 0.5s ease';
-        loadAllData().then(() => {
-            setTimeout(() => {
-                btn.style.transform = 'none';
-                btn.style.transition = 'none';
-            }, 500);
+    const btnForce = document.getElementById('btn-force-refresh');
+    if (btnForce) {
+        btnForce.addEventListener('click', () => {
+            btnForce.style.transform = 'rotate(360deg)';
+            btnForce.style.transition = 'transform 0.5s ease';
+            loadAllData().then(() => {
+                setTimeout(() => {
+                    btnForce.style.transform = 'none';
+                    btnForce.style.transition = 'none';
+                }, 500);
+            });
         });
-    });
+    }
 
     // Global reset
     document.getElementById('btn-global-reset').addEventListener('click', async () => {
@@ -226,7 +286,8 @@ function initControlListeners() {
                 .then(res => res.json())
                 .then(data => {
                     showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados.', 'success');
-                    logAction('Métricas y DLTs reseteadas globalmente.');
+                    actionLogs = [];
+                    logAction('Métricas y DLTs reseteadas globalmente (Consola limpia).');
                     lastTotalReceived = null;
                     expandedDltIds.clear();
                     selectedDltIds.clear();
@@ -239,14 +300,48 @@ function initControlListeners() {
     });
 
     // Topics search
-    document.getElementById('input-search-topics').addEventListener('input', renderTopicsTable);
+    document.getElementById('input-search-topics').addEventListener('input', debounce(() => {
+        topicsCurrentPage = 1;
+        renderTopicsTable();
+    }, 300));
+
+    // Bind topics table sorting
+    const topicsHeaders = document.querySelectorAll('#view-topics th.sortable');
+    topicsHeaders.forEach(th => {
+        th.addEventListener('click', () => {
+            const key = th.getAttribute('data-sort-key');
+            if (topicsSortKey === key) {
+                topicsSortDir = topicsSortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                topicsSortKey = key;
+                topicsSortDir = 'asc';
+            }
+            renderTopicsTable();
+        });
+    });
 
     // DLT Filters and Search
-    document.getElementById('input-search-dlt').addEventListener('input', renderDltTable);
-    document.getElementById('select-filter-dlt-ms').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-topic').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-status').addEventListener('change', renderDltTable);
-    document.getElementById('select-filter-dlt-type').addEventListener('change', renderDltTable);
+    document.getElementById('input-search-dlt').addEventListener('input', debounce(() => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    }, 300));
+    document.getElementById('select-filter-dlt-ms').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        populateDltDropdownFilters(false, true, false);
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-topic').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-status').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+    document.getElementById('select-filter-dlt-type').addEventListener('change', () => {
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
 
     // Select all checkbox in DLT Table
     document.getElementById('chk-select-all').addEventListener('change', (e) => {
@@ -339,7 +434,8 @@ function setupAutoRefresh() {
         refreshIntervalId = null;
     }
 
-    const secs = parseInt(document.getElementById('select-refresh-rate').value);
+    const selectEl = document.getElementById('select-refresh-rate');
+    const secs = selectEl ? parseInt(selectEl.value) : 5; // Default to 5 seconds if select dropdown is not present
     if (secs > 0) {
         refreshIntervalId = setInterval(loadAllData, secs * 1000);
     }
@@ -352,12 +448,16 @@ function initRefreshMechanism() {
     if (window.location.protocol === 'file:') {
         console.log("Running locally via file protocol. Falling back to polling.");
         setupAutoRefresh();
-        selectRefresh.addEventListener('change', setupAutoRefresh);
+        if (selectRefresh) {
+            selectRefresh.addEventListener('change', setupAutoRefresh);
+        }
     } else {
         console.log("Running on web server. Initiating SSE connection.");
         // Visually declare that SSE is active
-        selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
-        selectRefresh.disabled = true;
+        if (selectRefresh) {
+            selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
+            selectRefresh.disabled = true;
+        }
         connectSSE();
     }
 }
@@ -379,6 +479,21 @@ function flashActivityStatus() {
 
 // SSE Connection Manager
 function connectSSE() {
+    // Clear any pending inactivity/connection-loss countdowns or timers
+    if (sseInactivityTimeoutId) clearTimeout(sseInactivityTimeoutId);
+    if (sseDisconnectCountdownTimeoutId) clearTimeout(sseDisconnectCountdownTimeoutId);
+    if (sseInactivityCountdownInterval) clearInterval(sseInactivityCountdownInterval);
+    if (sseConnectionLossTimeoutId) clearTimeout(sseConnectionLossTimeoutId);
+    if (sseConnectionLossCountdownInterval) clearInterval(sseConnectionLossCountdownInterval);
+    
+    sseInactivityTimeoutId = null;
+    sseDisconnectCountdownTimeoutId = null;
+    sseInactivityCountdownInterval = null;
+    sseConnectionLossTimeoutId = null;
+    sseConnectionLossCountdownInterval = null;
+    isShowingInactivityModal = false;
+    isShowingConnectionLossModal = false;
+
     if (sseSource) {
         sseSource.onerror = null;
         sseSource.close();
@@ -390,15 +505,21 @@ function connectSSE() {
 
     sseSource.onopen = () => {
         console.log("SSE connection opened successfully.");
+        logAction("Conexión en tiempo real abierta con éxito.");
         updateActivityStatus('active');
+        resetSseInactivityTimer();
     };
 
     sseSource.addEventListener('connect', (e) => {
         console.log("SSE Connection established:", e.data);
+        logAction("Conexión establecida con el servidor.");
+        resetSseInactivityTimer();
     });
 
     sseSource.addEventListener('received', (e) => {
         console.log("SSE event received: RECEIVED", e.data);
+        logAction("Mensaje recibido: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -406,6 +527,8 @@ function connectSSE() {
 
     sseSource.addEventListener('success', (e) => {
         console.log("SSE event received: SUCCESS", e.data);
+        logAction("Procesamiento exitoso: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -413,6 +536,8 @@ function connectSSE() {
 
     sseSource.addEventListener('dlt', (e) => {
         console.log("SSE event received: DLT", e.data);
+        logAction("Error DLT detectado: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -421,6 +546,8 @@ function connectSSE() {
 
     sseSource.addEventListener('reprocess', (e) => {
         console.log("SSE event received: REPROCESS", e.data);
+        logAction("Mensaje reprocesado: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -429,6 +556,8 @@ function connectSSE() {
 
     sseSource.addEventListener('reset', (e) => {
         console.log("SSE event received: RESET", e.data);
+        logAction("Métricas del servidor reiniciadas.");
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -440,18 +569,89 @@ function connectSSE() {
     });
 
     sseSource.onerror = (err) => {
-        console.warn("SSE Connection lost. Retrying in 5 seconds...", err);
+        console.warn("SSE Connection lost. Handling connection loss...", err);
+        
+        // Log connection loss to terminal
+        logAction("Conexión con el servidor perdida.");
+
+        // Visual status update
         const indicator = document.querySelector('.pulse-indicator');
         const statusText = document.getElementById('txt-status-text');
         if (indicator && statusText) {
             indicator.style.backgroundColor = 'var(--danger)';
             indicator.style.boxShadow = '0 0 10px var(--danger)';
             indicator.style.animation = 'pulse-glow-danger 1s infinite';
-            statusText.textContent = 'DESCONECTADO (Reconectando...)';
+            statusText.textContent = 'CONEXIÓN PERDIDA';
             statusText.style.color = 'var(--danger)';
         }
-        sseSource.close();
-        setTimeout(connectSSE, 5000);
+
+        // Close current SSE connection
+        if (sseSource) {
+            sseSource.close();
+            sseSource = null;
+        }
+
+        // Clear existing inactivity timers
+        if (sseInactivityTimeoutId) {
+            clearTimeout(sseInactivityTimeoutId);
+            sseInactivityTimeoutId = null;
+        }
+
+        // Trigger connection loss prompt
+        isShowingConnectionLossModal = true;
+        let secondsLeft = 60;
+        const getMessageText = (sec) => 
+            `Se ha perdido la conexión con el servidor. ¿Deseas intentar restablecer la conexión o desconectarte? Se desconectará permanentemente en ${sec} segundos si no prosigues.`;
+
+        // Start interval for countdown
+        sseConnectionLossCountdownInterval = setInterval(() => {
+            secondsLeft--;
+            const messageEl = document.getElementById('confirm-modal-message');
+            if (messageEl) {
+                messageEl.textContent = getMessageText(secondsLeft);
+            }
+            if (secondsLeft <= 0) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+        }, 1000);
+
+        // Start timeout for auto-disconnect
+        sseConnectionLossTimeoutId = setTimeout(() => {
+            if (sseConnectionLossCountdownInterval) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+            hideConfirmModalProgrammatically(false);
+            disconnectSSE("Monitoreo finalizado. SSE desconectado tras pérdida de conexión con el servidor (timeout de 1 minuto).");
+        }, 60000);
+
+        showConfirmModal(
+            'Conexión Perdida',
+            getMessageText(secondsLeft),
+            'warning',
+            'Proseguir', // resolve as true to attempt reconnect
+            'Desconectar'
+        ).then((confirmed) => {
+            // Clear interval and timeout
+            if (sseConnectionLossCountdownInterval) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+            if (sseConnectionLossTimeoutId) {
+                clearTimeout(sseConnectionLossTimeoutId);
+                sseConnectionLossTimeoutId = null;
+            }
+            isShowingConnectionLossModal = false;
+
+            if (confirmed) {
+                logAction("Intentando restablecer la conexión en tiempo real con el servidor.");
+                connectSSE();
+                loadAllData();
+            } else {
+                disconnectSSE("Monitoreo finalizado. Conexión cancelada por el usuario tras pérdida de enlace.");
+            }
+        });
     };
 }
 
@@ -537,7 +737,7 @@ function logAction(message) {
     const now = new Date();
     const timeStr = now.toTimeString().split(' ')[0];
     actionLogs.unshift({ timestamp: timeStr, message });
-    if (actionLogs.length > 30) actionLogs.pop();
+    if (actionLogs.length > 100) actionLogs.pop();
     renderTerminalLogs();
 }
 
@@ -714,44 +914,179 @@ function renderDashboardSummary() {
     document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
 
     checkMetricIncrements();
-    checkSseAutoClose();
 }
 
-// Check if SSE should be closed automatically (after processing completes)
-function checkSseAutoClose() {
-    if (!globalMetricsData) return;
-
-    const totalReceived = globalMetricsData.totalMsgReceived || 0;
-    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
-
-    // Si hay mensajes procesados y ya no hay mensajes pendientes
-    if (totalReceived > 0 && pendingVal === 0) {
-        if (sseSource && !sseAutoCloseTimeout) {
-            console.log("Detección de fin de procesamiento: Iniciando temporizador para cerrar SSE.");
-            // Debounce de 3 segundos para dar tiempo a recibir eventos residuales
-            sseAutoCloseTimeout = setTimeout(() => {
-                // Verificar de nuevo las condiciones
-                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
-                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
-                
-                if (currentReceived > 0 && currentPending === 0 && sseSource) {
-                    console.log("Cerrando conexión SSE automáticamente.");
-                    sseSource.onerror = null; // Desvincular reconexión automática antes de cerrar
-                    sseSource.close();
-                    sseSource = null;
-                    logAction("Monitoreo finalizado. SSE desconectado automáticamente.");
-                    updateActivityStatus('finished');
-                }
-                sseAutoCloseTimeout = null;
-            }, 3000);
-        }
-    } else {
-        // Si vuelven a haber pendientes (por ejemplo, al iniciar un reprocesamiento), cancelamos el timeout
-        if (sseAutoCloseTimeout) {
-            clearTimeout(sseAutoCloseTimeout);
-            sseAutoCloseTimeout = null;
-        }
+// Hide the confirmation modal programmatically by triggering its cleanup
+function hideConfirmModalProgrammatically(resolveValue = false) {
+    if (typeof currentModalCleanup === 'function') {
+        currentModalCleanup(resolveValue);
     }
+}
+
+// Disconnect the SSE connection completely and clean up all related timers and flags
+function disconnectSSE(logMessage) {
+    if (sseSource) {
+        sseSource.onerror = null;
+        sseSource.close();
+        sseSource = null;
+    }
+    
+    // Clear all inactivity and countdown timers
+    if (sseInactivityTimeoutId) {
+        clearTimeout(sseInactivityTimeoutId);
+        sseInactivityTimeoutId = null;
+    }
+    if (sseDisconnectCountdownTimeoutId) {
+        clearTimeout(sseDisconnectCountdownTimeoutId);
+        sseDisconnectCountdownTimeoutId = null;
+    }
+    if (sseInactivityCountdownInterval) {
+        clearInterval(sseInactivityCountdownInterval);
+        sseInactivityCountdownInterval = null;
+    }
+    if (sseConnectionLossTimeoutId) {
+        clearTimeout(sseConnectionLossTimeoutId);
+        sseConnectionLossTimeoutId = null;
+    }
+    if (sseConnectionLossCountdownInterval) {
+        clearInterval(sseConnectionLossCountdownInterval);
+        sseConnectionLossCountdownInterval = null;
+    }
+
+    isShowingInactivityModal = false;
+    isShowingConnectionLossModal = false;
+
+    if (logMessage) {
+        logAction(logMessage);
+    }
+    
+    updateActivityStatus('finished');
+}
+
+// Reset the 20-second inactivity timer and programmatically dismiss the modal if open
+function resetSseInactivityTimer() {
+    // Clear the inactivity check timer
+    if (sseInactivityTimeoutId) {
+        clearTimeout(sseInactivityTimeoutId);
+        sseInactivityTimeoutId = null;
+    }
+    // Clear countdown timers if they are running
+    if (sseDisconnectCountdownTimeoutId) {
+        clearTimeout(sseDisconnectCountdownTimeoutId);
+        sseDisconnectCountdownTimeoutId = null;
+    }
+    if (sseInactivityCountdownInterval) {
+        clearInterval(sseInactivityCountdownInterval);
+        sseInactivityCountdownInterval = null;
+    }
+
+    // If we were showing the inactivity warning modal and we just got an event,
+    // we can close the modal programmatically by resolving it as true (proseguir)
+    if (isShowingInactivityModal) {
+        isShowingInactivityModal = false;
+        hideConfirmModalProgrammatically(true);
+    }
+
+    // Schedule the next inactivity check in 20 seconds
+    if (sseSource) {
+        sseInactivityTimeoutId = setTimeout(() => {
+            triggerSseInactivityPrompt();
+        }, 20000);
+    }
+}
+
+// Trigger the inactivity confirmation prompt with a 1-minute countdown
+function triggerSseInactivityPrompt() {
+    if (!sseSource) return;
+
+    logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
+    isShowingInactivityModal = true;
+    
+    let secondsLeft = 60;
+    const getMessageText = (sec) => 
+        `El sistema no ha recibido eventos en 20 segundos. ¿Deseas mantener la conexión activa o desconectarla? Se desconectará automáticamente en ${sec} segundos si no prosigues.`;
+
+    // Start interval to update message text dynamically every second
+    sseInactivityCountdownInterval = setInterval(() => {
+        secondsLeft--;
+        const messageEl = document.getElementById('confirm-modal-message');
+        if (messageEl) {
+            messageEl.textContent = getMessageText(secondsLeft);
+        }
+        if (secondsLeft <= 0) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
+        }
+    }, 1000);
+
+    // Start timeout for the 1-minute automatic disconnection
+    sseDisconnectCountdownTimeoutId = setTimeout(() => {
+        if (sseInactivityCountdownInterval) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
+        }
+        hideConfirmModalProgrammatically(false);
+        disconnectSSE("Monitoreo finalizado. SSE desconectado por inactividad (timeout de 1 minuto).");
+    }, 60000);
+
+    showConfirmModal(
+        'Monitoreo Inactivo',
+        getMessageText(secondsLeft),
+        'warning',
+        'Proseguir',
+        'Desconectar'
+    ).then((confirmed) => {
+        // Clear interval and timeout since we got user response
+        if (sseInactivityCountdownInterval) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
+        }
+        if (sseDisconnectCountdownTimeoutId) {
+            clearTimeout(sseDisconnectCountdownTimeoutId);
+            sseDisconnectCountdownTimeoutId = null;
+        }
+        isShowingInactivityModal = false;
+
+        if (confirmed) {
+            logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+            resetSseInactivityTimer();
+        } else {
+            disconnectSSE("Monitoreo finalizado. SSE desconectado por el usuario.");
+        }
+    });
+}
+
+// Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
+function sortMicroservices(microservices) {
+    if (!microservices) return [];
+    return [...microservices].sort((a, b) => {
+        const aRemaining = a.msgDLQRemaining || 0;
+        const bRemaining = b.msgDLQRemaining || 0;
+        
+        const aProcessing = a.msgPending > 0 || dltData.some(d => d.microservice === a.ms && d.lastReprocessResult === 'IN_PROGRESS');
+        const bProcessing = b.msgPending > 0 || dltData.some(d => d.microservice === b.ms && d.lastReprocessResult === 'IN_PROGRESS');
+
+        let aWeight = 2; // Healthy
+        if (aRemaining > 0) aWeight = 0; // Alert DLT
+        else if (aProcessing) aWeight = 1; // Processing
+
+        let bWeight = 2;
+        if (bRemaining > 0) bWeight = 0;
+        else if (bProcessing) bWeight = 1;
+
+        if (aWeight !== bWeight) {
+            return aWeight - bWeight;
+        }
+
+        if (aWeight === 0 && aRemaining !== bRemaining) {
+            return bRemaining - aRemaining; // More DLT errors first
+        }
+        if (aWeight === 1 && a.msgPending !== b.msgPending) {
+            return b.msgPending - a.msgPending; // More pending messages first
+        }
+
+        return (a.ms || '').localeCompare(b.ms || '');
+    });
 }
 
 // Render microservices health checklist in Overview side-panel
@@ -769,7 +1104,8 @@ function renderMicroserviceHealthChecklist() {
         return;
     }
 
-    globalMetricsData.microservices.forEach(ms => {
+    const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    sortedMs.forEach(ms => {
         const remaining = ms.msgDLQRemaining || 0;
         
         let dotClass = 'health-dot-green';
@@ -820,7 +1156,8 @@ function renderMicroservicesView() {
         return;
     }
 
-    globalMetricsData.microservices.forEach(ms => {
+    const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    sortedMs.forEach(ms => {
         const card = document.createElement('div');
         card.className = 'ms-card';
 
@@ -911,24 +1248,64 @@ function renderTopicsTable() {
                (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
     });
 
+    // Update sort headers indicators in HTML
+    updateTopicsSortHeaders();
+
+    // Sort filtered topics
+    filteredTopics.sort((a, b) => {
+        let valA = a[topicsSortKey];
+        let valB = b[topicsSortKey];
+
+        // Handle string comparison for topic
+        if (typeof valA === 'string') {
+            valA = valA.toLowerCase();
+            valB = (valB || '').toLowerCase();
+            if (valA < valB) return topicsSortDir === 'asc' ? -1 : 1;
+            if (valA > valB) return topicsSortDir === 'asc' ? 1 : -1;
+            return 0;
+        }
+
+        // Handle numeric comparison for others
+        valA = valA || 0;
+        valB = valB || 0;
+        return topicsSortDir === 'asc' ? valA - valB : valB - valA;
+    });
+
     document.getElementById('lbl-topics-summary').textContent = `Mostrando ${filteredTopics.length} de ${topicsData.length} topics`;
 
-    if (filteredTopics.length === 0) {
+    const totalItems = filteredTopics.length;
+    const totalPages = Math.ceil(totalItems / topicsPageSize);
+    
+    // Ensure current page is valid
+    if (topicsCurrentPage > totalPages && totalPages > 0) {
+        topicsCurrentPage = totalPages;
+    }
+    if (topicsCurrentPage < 1) {
+        topicsCurrentPage = 1;
+    }
+
+    const startIndex = (topicsCurrentPage - 1) * topicsPageSize;
+    const endIndex = startIndex + topicsPageSize;
+    const paginatedTopics = filteredTopics.slice(startIndex, endIndex);
+
+    if (paginatedTopics.length === 0) {
         tbody.innerHTML = `
             <tr>
                 <td colspan="8">
                     <div class="empty-state">
                         <i data-lucide="layers" style="width: 40px; height: 40px;"></i>
-                        <p>No se encontraron topics que coincidan con la búsqueda.</p>
+                        <p>No se encontraron topics que coincidan con la búsqueda o filtros.</p>
                     </div>
                 </td>
             </tr>
         `;
+        const paginatorContainer = document.getElementById('topics-pagination');
+        if (paginatorContainer) paginatorContainer.innerHTML = '';
         if (window.lucide) lucide.createIcons();
         return;
     }
 
-    filteredTopics.forEach(topic => {
+    paginatedTopics.forEach(topic => {
         const tr = document.createElement('tr');
         const rate = topic.successRate || 0;
         const dltCount = topic.msgDLQRemaining || 0;
@@ -970,11 +1347,145 @@ function renderTopicsTable() {
         tbody.appendChild(tr);
     });
 
+    renderTopicsPagination(totalItems);
+
     if (window.lucide) lucide.createIcons();
 }
 
+// Update Topics sort header indicators
+function updateTopicsSortHeaders() {
+    const headers = document.querySelectorAll('#view-topics th.sortable');
+    headers.forEach(th => {
+        const key = th.getAttribute('data-sort-key');
+        const icon = th.querySelector('.sort-icon');
+        if (!icon) return;
+
+        if (key === topicsSortKey) {
+            icon.textContent = topicsSortDir === 'asc' ? ' ▲' : ' ▼';
+            th.style.color = 'var(--primary)';
+        } else {
+            icon.textContent = ' ⇅';
+            th.style.color = '';
+        }
+    });
+}
+
+// Render dynamic pagination controls for Topics table
+function renderTopicsPagination(totalItems) {
+    const container = document.getElementById('topics-pagination');
+    if (!container) return;
+
+    if (totalItems === 0) {
+        container.innerHTML = '';
+        return;
+    }
+
+    const totalPages = Math.ceil(totalItems / topicsPageSize);
+    
+    // Ensure current page is valid
+    if (topicsCurrentPage > totalPages) {
+        topicsCurrentPage = totalPages;
+    }
+    if (topicsCurrentPage < 1) {
+        topicsCurrentPage = 1;
+    }
+
+    const startItem = (topicsCurrentPage - 1) * topicsPageSize + 1;
+    const endItem = Math.min(topicsCurrentPage * topicsPageSize, totalItems);
+
+    // Build Page Size selector HTML
+    let pageSizeSelector = `
+        <div class="pagination-size">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">Mostrar</span>
+            <select id="select-topics-page-size">
+                <option value="5" ${topicsPageSize === 5 ? 'selected' : ''}>5</option>
+                <option value="10" ${topicsPageSize === 10 ? 'selected' : ''}>10</option>
+                <option value="25" ${topicsPageSize === 25 ? 'selected' : ''}>25</option>
+                <option value="50" ${topicsPageSize === 50 ? 'selected' : ''}>50</option>
+            </select>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">por página</span>
+        </div>
+    `;
+
+    // Build Info text
+    let infoText = `
+        <div class="pagination-info">
+            Mostrando <strong>${startItem}</strong> - <strong>${endItem}</strong> de <strong>${totalItems}</strong> topics
+        </div>
+    `;
+
+    // Build Page controls HTML (First, Prev, Page numbers, Next, Last)
+    let pageControls = `
+        <div class="pagination-controls">
+    `;
+
+    // First and Prev buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === 1 ? 'disabled' : ''} onclick="changeTopicsPage(1)" title="Primera página">
+            <i data-lucide="chevrons-left"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === 1 ? 'disabled' : ''} onclick="changeTopicsPage(${topicsCurrentPage - 1})" title="Página anterior">
+            <i data-lucide="chevron-left"></i>
+        </button>
+    `;
+
+    // Calculate start and end page for visible page numbers (maximum 5 visible pages)
+    let startPage = Math.max(1, topicsCurrentPage - 2);
+    let endPage = Math.min(totalPages, topicsCurrentPage + 2);
+
+    if (startPage === 1) {
+        endPage = Math.min(totalPages, 5);
+    }
+    if (endPage === totalPages) {
+        startPage = Math.max(1, totalPages - 4);
+    }
+
+    for (let i = startPage; i <= endPage; i++) {
+        pageControls += `
+            <button class="btn btn-sm ${i === topicsCurrentPage ? 'btn-primary' : 'btn-secondary'} pagination-btn" style="min-width: 32px;" onclick="changeTopicsPage(${i})">
+                ${i}
+            </button>
+        `;
+    }
+
+    // Next and Last buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === totalPages ? 'disabled' : ''} onclick="changeTopicsPage(${topicsCurrentPage + 1})" title="Página siguiente">
+            <i data-lucide="chevron-right"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${topicsCurrentPage === totalPages ? 'disabled' : ''} onclick="changeTopicsPage(${totalPages})" title="Última página">
+            <i data-lucide="chevrons-right"></i>
+        </button>
+    `;
+
+    pageControls += `</div>`;
+
+    container.innerHTML = `
+        <div class="pagination-wrapper">
+            ${pageSizeSelector}
+            ${infoText}
+            ${pageControls}
+        </div>
+    `;
+
+    // Add event listener to page size dropdown
+    document.getElementById('select-topics-page-size').addEventListener('change', (e) => {
+        topicsPageSize = parseInt(e.target.value);
+        topicsCurrentPage = 1;
+        renderTopicsTable();
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Global callback for changing pagination page in Topics
+window.changeTopicsPage = function(page) {
+    topicsCurrentPage = page;
+    renderTopicsTable();
+};
+
 // Fill DLT Filters options
-function populateDltDropdownFilters() {
+function populateDltDropdownFilters(updateMs = true, updateTopic = true, updateType = true) {
     const selectMs = document.getElementById('select-filter-dlt-ms');
     const selectTopic = document.getElementById('select-filter-dlt-topic');
     const selectType = document.getElementById('select-filter-dlt-type');
@@ -991,24 +1502,32 @@ function populateDltDropdownFilters() {
 
     dltData.forEach(dlt => {
         if (dlt.microservice) msSet.add(dlt.microservice);
-        if (dlt.topic) topicSet.add(dlt.topic);
+        if (!currentMsValue || dlt.microservice === currentMsValue) {
+            if (dlt.topic) topicSet.add(dlt.topic);
+        }
         if (dlt.errorType) typeSet.add(dlt.errorType);
     });
 
-    selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
-    Array.from(msSet).sort().forEach(ms => {
-        selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
-    });
+    if (updateMs) {
+        selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+        Array.from(msSet).sort().forEach(ms => {
+            selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
+        });
+    }
 
-    selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
-    Array.from(topicSet).sort().forEach(topic => {
-        selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
-    });
+    if (updateTopic) {
+        selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+        Array.from(topicSet).sort().forEach(topic => {
+            selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+        });
+    }
 
-    selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
-    Array.from(typeSet).sort().forEach(type => {
-        selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
-    });
+    if (updateType) {
+        selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
+        Array.from(typeSet).sort().forEach(type => {
+            selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
+        });
+    }
 }
 
 // DLT Summary Cards calculations
@@ -1065,15 +1584,35 @@ function renderDltTable() {
         }
         const matchesStatus = !statusFilter || status === statusFilter;
 
-        const searchStr = `${dlt.dltId} ${dlt.controlSenseId} ${dlt.errorMessage} ${dlt.errorType} ${dlt.originalValue}`.toLowerCase();
+        const searchStr = `${dlt.dltId} ${dlt.microservice || ''} ${dlt.topic || ''} ${dlt.controlSenseId || ''} ${dlt.errorMessage || ''} ${dlt.errorType || ''} ${dlt.originalValue || ''}`.toLowerCase();
         const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
 
         return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
     });
 
+    const lblSummary = document.getElementById('lbl-dlt-summary');
+    if (lblSummary) {
+        lblSummary.textContent = `Mostrando ${filteredDlt.length} de ${dltData.length} errores`;
+    }
+
+    const totalItems = filteredDlt.length;
+    const totalPages = Math.ceil(totalItems / dltPageSize);
+    
+    // Ensure current page is valid in case items count decreased
+    if (dltCurrentPage > totalPages && totalPages > 0) {
+        dltCurrentPage = totalPages;
+    }
+    if (dltCurrentPage < 1) {
+        dltCurrentPage = 1;
+    }
+
+    const startIndex = (dltCurrentPage - 1) * dltPageSize;
+    const endIndex = startIndex + dltPageSize;
+    const paginatedDlt = filteredDlt.slice(startIndex, endIndex);
+
     tbody.innerHTML = '';
 
-    if (filteredDlt.length === 0) {
+    if (paginatedDlt.length === 0) {
         tbody.innerHTML = `
             <tr>
                 <td colspan="9">
@@ -1085,11 +1624,13 @@ function renderDltTable() {
             </tr>
         `;
         updateDltBulkBar();
+        const paginatorContainer = document.getElementById('dlt-pagination');
+        if (paginatorContainer) paginatorContainer.innerHTML = '';
         if (window.lucide) lucide.createIcons();
         return;
     }
 
-    filteredDlt.forEach(dlt => {
+    paginatedDlt.forEach(dlt => {
         const tr = document.createElement('tr');
         tr.id = `dlt-row-${dlt.dltId}`;
 
@@ -1157,12 +1698,127 @@ function renderDltTable() {
         }
     });
 
-    const allChecked = filteredDlt.every(d => selectedDltIds.has(d.dltId));
-    chkAll.checked = allChecked && filteredDlt.length > 0;
+    const allChecked = paginatedDlt.every(d => selectedDltIds.has(d.dltId));
+    chkAll.checked = allChecked && paginatedDlt.length > 0;
 
+    renderDltPagination(totalItems);
     updateDltBulkBar();
     if (window.lucide) lucide.createIcons();
 }
+
+// Render dynamic pagination controls for DLT table
+function renderDltPagination(totalItems) {
+    const container = document.getElementById('dlt-pagination');
+    if (!container) return;
+
+    if (totalItems === 0) {
+        container.innerHTML = '';
+        return;
+    }
+
+    const totalPages = Math.ceil(totalItems / dltPageSize);
+    
+    // Ensure current page is valid
+    if (dltCurrentPage > totalPages) {
+        dltCurrentPage = totalPages;
+    }
+    if (dltCurrentPage < 1) {
+        dltCurrentPage = 1;
+    }
+
+    const startItem = (dltCurrentPage - 1) * dltPageSize + 1;
+    const endItem = Math.min(dltCurrentPage * dltPageSize, totalItems);
+
+    // Build Page Size selector HTML
+    let pageSizeSelector = `
+        <div class="pagination-size">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">Mostrar</span>
+            <select id="select-dlt-page-size">
+                <option value="10" ${dltPageSize === 10 ? 'selected' : ''}>10</option>
+                <option value="25" ${dltPageSize === 25 ? 'selected' : ''}>25</option>
+                <option value="50" ${dltPageSize === 50 ? 'selected' : ''}>50</option>
+                <option value="100" ${dltPageSize === 100 ? 'selected' : ''}>100</option>
+            </select>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">por página</span>
+        </div>
+    `;
+
+    // Build Info text
+    let infoText = `
+        <div class="pagination-info">
+            Mostrando <strong>${startItem}</strong> - <strong>${endItem}</strong> de <strong>${totalItems}</strong> errores
+        </div>
+    `;
+
+    // Build Page controls HTML (First, Prev, Page numbers, Next, Last)
+    let pageControls = `
+        <div class="pagination-controls">
+    `;
+
+    // First and Prev buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === 1 ? 'disabled' : ''} onclick="changeDltPage(1)" title="Primera página">
+            <i data-lucide="chevrons-left"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === 1 ? 'disabled' : ''} onclick="changeDltPage(${dltCurrentPage - 1})" title="Página anterior">
+            <i data-lucide="chevron-left"></i>
+        </button>
+    `;
+
+    // Calculate start and end page for visible page numbers (maximum 5 visible pages)
+    let startPage = Math.max(1, dltCurrentPage - 2);
+    let endPage = Math.min(totalPages, dltCurrentPage + 2);
+
+    if (startPage === 1) {
+        endPage = Math.min(totalPages, 5);
+    }
+    if (endPage === totalPages) {
+        startPage = Math.max(1, totalPages - 4);
+    }
+
+    for (let i = startPage; i <= endPage; i++) {
+        pageControls += `
+            <button class="btn btn-sm ${i === dltCurrentPage ? 'btn-primary' : 'btn-secondary'} pagination-btn" style="min-width: 32px;" onclick="changeDltPage(${i})">
+                ${i}
+            </button>
+        `;
+    }
+
+    // Next and Last buttons
+    pageControls += `
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === totalPages ? 'disabled' : ''} onclick="changeDltPage(${dltCurrentPage + 1})" title="Página siguiente">
+            <i data-lucide="chevron-right"></i>
+        </button>
+        <button class="btn btn-secondary btn-sm btn-icon-only pagination-btn" ${dltCurrentPage === totalPages ? 'disabled' : ''} onclick="changeDltPage(${totalPages})" title="Última página">
+            <i data-lucide="chevrons-right"></i>
+        </button>
+    `;
+
+    pageControls += `</div>`;
+
+    container.innerHTML = `
+        <div class="pagination-wrapper">
+            ${pageSizeSelector}
+            ${infoText}
+            ${pageControls}
+        </div>
+    `;
+
+    // Add event listener to page size dropdown
+    document.getElementById('select-dlt-page-size').addEventListener('change', (e) => {
+        dltPageSize = parseInt(e.target.value);
+        dltCurrentPage = 1;
+        renderDltTable();
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+// Global callback for changing pagination page
+window.changeDltPage = function(page) {
+    dltCurrentPage = page;
+    renderDltTable();
+};
 
 // Toggle checkbox selection state
 window.toggleDltSelection = function(chkElement, dltId) {
@@ -1265,18 +1921,22 @@ function renderDetailsRow(dltId, masterRowElement) {
 window.filterDltByMs = function(msName) {
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = msName;
+    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = '';
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
+    dltCurrentPage = 1;
     renderDltTable();
 };
 
 window.filterDltByTopic = function(topicName) {
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = '';
+    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = topicName;
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
+    dltCurrentPage = 1;
     renderDltTable();
 };
 
@@ -1474,4 +2134,13 @@ function escapeHtml(text) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+// Debounce helper to limit function execution rate
+function debounce(func, wait) {
+    let timeout;
+    return function(...args) {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => func.apply(this, args), wait);
+    };
 }

@@ -74,18 +74,6 @@
                     <span style="color: var(--border-color); margin: 0 4px;">|</span>
                     <span id="txt-last-update">Actualizado: --:--:--</span>
                 </div>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <label for="select-refresh-rate" style="font-size: 0.8rem; color: var(--text-muted);">Auto-actualizar:</label>
-                    <select id="select-refresh-rate" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 4px 8px; border-radius: 6px; outline: none; font-size: 0.8rem;">
-                        <option value="0">Apagado</option>
-                        <option value="5" selected>5 seg</option>
-                        <option value="10">10 seg</option>
-                        <option value="30">30 seg</option>
-                    </select>
-                </div>
-                <button class="btn btn-secondary btn-sm" id="btn-force-refresh">
-                    <i data-lucide="refresh-cw"></i>
-                </button>
             </div>
         </header>
 
@@ -234,13 +222,13 @@
                         <table>
                             <thead>
                                 <tr>
-                                    <th>Tema (Topic)</th>
-                                    <th>Microservicios Relacionados</th>
-                                    <th>Recibidos</th>
-                                    <th>Exitosos</th>
-                                    <th>Pendientes</th>
-                                    <th>Errores (DLT)</th>
-                                    <th>Éxito Rate</th>
+                                    <th class="sortable" data-sort-key="topic" style="cursor: pointer; user-select: none;">Tema (Topic) <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th style="user-select: none;">Microservicios Relacionados</th>
+                                    <th class="sortable" data-sort-key="msgReceived" style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgSuccess" style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgPending" style="cursor: pointer; user-select: none;">Pendientes <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgDLQRemaining" style="cursor: pointer; user-select: none;">Errores (DLT) <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="successRate" style="cursor: pointer; user-select: none;">Éxito Rate <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
@@ -249,6 +237,8 @@
                             </tbody>
                         </table>
                     </div>
+                    <!-- Paginator -->
+                    <div class="table-pagination" id="topics-pagination"></div>
                 </div>
             </div>
 
@@ -300,6 +290,7 @@
                             <select id="select-filter-dlt-type" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
                                 <option value="">Todos los Tipos de Error</option>
                             </select>
+                            <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-dlt-summary">Cargando errores...</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <!-- Bulk actions -->
@@ -345,6 +336,8 @@
                             </tbody>
                         </table>
                     </div>
+                    <!-- Paginator -->
+                    <div class="table-pagination" id="dlt-pagination"></div>
                 </div>
             </div>
 
@@ -370,6 +363,14 @@
                 <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel">Cancelar</button>
                 <button class="btn btn-primary btn-sm" id="btn-confirm-action">Confirmar</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Global Premium Loading Spinner Overlay -->
+    <div class="global-loader-overlay" id="global-loader">
+        <div class="global-loader-box">
+            <i data-lucide="loader-2" class="spin global-loader-spinner"></i>
+            <span class="global-loader-text">Cargando datos del servidor...</span>
         </div>
     </div>
 
