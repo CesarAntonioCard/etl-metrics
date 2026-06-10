@@ -123,6 +123,8 @@ let isShowingConnectionLossModal = false;
 
 // Activity detection state
 let lastTotalReceived = null;
+let trafficActivityTimeoutId = null;
+let inactivityPromptShownThisLaunch = false;
 
 // Metric increment tracking state
 let prevSuccessCount = null;
@@ -194,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Clean up any stale active runs from previous sessions
     let modifiedRuns = false;
     levelRuns.forEach(run => {
-        if (run.status === 'PROCESANDO') {
+        if (run.status === 'PROCESANDO' || run.status === 'PAUSADO') {
             run.status = 'DESCONECTADO';
             run.endTime = new Date().toISOString();
             modifiedRuns = true;
@@ -547,6 +549,7 @@ function flashActivityStatus() {
 
 // SSE Connection Manager
 function connectSSE() {
+    inactivityPromptShownThisLaunch = false;
     // Clear any pending inactivity/connection-loss countdowns or timers
     if (sseInactivityTimeoutId) clearTimeout(sseInactivityTimeoutId);
     if (sseDisconnectCountdownTimeoutId) clearTimeout(sseDisconnectCountdownTimeoutId);
@@ -575,6 +578,7 @@ function connectSSE() {
         console.log("SSE connection opened successfully.");
         logAction("Conexión en tiempo real abierta con éxito.");
         updateActivityStatus('active');
+        updateTrafficBadgeStatus('active');
         resetSseInactivityTimer();
     };
 
@@ -589,6 +593,7 @@ function connectSSE() {
         logAction("Mensaje recibido: " + e.data);
         resetSseInactivityTimer();
         flashActivityStatus();
+        flashTrafficStatus();
         throttledFetchGlobalMetrics();
         throttledFetchTopics();
     });
@@ -723,11 +728,105 @@ function connectSSE() {
     };
 }
 
+function flashTrafficStatus() {
+    if (!sseSource) return;
+
+    updateTrafficBadgeStatus('processing');
+    if (trafficActivityTimeoutId) clearTimeout(trafficActivityTimeoutId);
+    trafficActivityTimeoutId = setTimeout(() => {
+        if (sseSource) {
+            updateTrafficBadgeStatus('active');
+        }
+    }, 1500);
+}
+
+function updateTrafficBadgeStatus(state) {
+    const trafficBadge = document.getElementById('lbl-traffic-badge');
+    if (!trafficBadge) return;
+
+    if (state === 'processing') {
+        trafficBadge.textContent = 'PROCESANDO';
+        trafficBadge.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
+        trafficBadge.style.color = 'var(--warning)';
+        trafficBadge.style.borderColor = 'rgba(245, 158, 11, 0.2)';
+    } else if (state === 'finished') {
+        trafficBadge.textContent = 'INACTIVO / COMPLETADO';
+        trafficBadge.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
+        trafficBadge.style.color = 'var(--primary)';
+        trafficBadge.style.borderColor = 'rgba(59, 130, 246, 0.2)';
+    } else if (state === 'disconnected') {
+        trafficBadge.textContent = 'DESCONECTADO';
+        trafficBadge.style.backgroundColor = 'rgba(148, 163, 184, 0.1)';
+        trafficBadge.style.color = 'var(--text-muted)';
+        trafficBadge.style.borderColor = 'rgba(148, 163, 184, 0.2)';
+    } else { // active / idle
+        trafficBadge.textContent = 'MONITOREANDO';
+        trafficBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
+        trafficBadge.style.color = 'var(--success)';
+        trafficBadge.style.borderColor = 'rgba(16, 185, 129, 0.2)';
+    }
+}
+
+function pauseSSE(logMessage = "Monitoreo pausado por el usuario.") {
+    logAction(logMessage);
+
+    if (sseSource) {
+        sseSource.onerror = null;
+        sseSource.close();
+        sseSource = null;
+    }
+
+    if (activeLevelRun) {
+        activeLevelRun.status = 'PAUSADO';
+        activeLevelRun.pausedTime = new Date().toISOString();
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        updateLiveInfoPanel();
+        renderLevelSummaryTable();
+    }
+
+    // Clear SSE inactivity timers
+    if (sseInactivityTimeoutId) {
+        clearTimeout(sseInactivityTimeoutId);
+        sseInactivityTimeoutId = null;
+    }
+    if (sseDisconnectCountdownTimeoutId) {
+        clearTimeout(sseDisconnectCountdownTimeoutId);
+        sseDisconnectCountdownTimeoutId = null;
+    }
+    if (sseInactivityCountdownInterval) {
+        clearInterval(sseInactivityCountdownInterval);
+        sseInactivityCountdownInterval = null;
+    }
+
+    updateActivityStatus('paused');
+}
+
+function resumeSSE() {
+    logAction("Monitoreo reanudado por el usuario.");
+
+    if (activeLevelRun) {
+        activeLevelRun.status = 'PROCESANDO';
+        activeLevelRun.pausedTime = null;
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        updateLiveInfoPanel();
+        renderLevelSummaryTable();
+    }
+
+    connectSSE();
+}
+
+function terminateSSE() {
+    logAction("Monitoreo terminado correctamente por el usuario.");
+    if (activeLevelRun) {
+        stopActiveLevelRun('COMPLETADO');
+    }
+    disconnectSSE();
+}
+
 // Dynamic activity status bar management
 function updateActivityStatus(state) {
     const indicator = document.querySelector('.pulse-indicator');
     const statusText = document.getElementById('txt-status-text');
-    const trafficBadge = document.getElementById('lbl-traffic-badge');
     const selectRefresh = document.getElementById('select-refresh-rate');
 
     if (state === 'processing') {
@@ -737,15 +836,20 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
         if (statusText) {
-            statusText.textContent = 'RECIBIENDO MENSAJES';
+            statusText.innerHTML = `PROCESANDO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
             statusText.style.color = 'var(--warning)';
         }
-        if (trafficBadge) {
-            trafficBadge.textContent = 'RECIBIENDO TRÁFICO';
-            trafficBadge.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
-            trafficBadge.style.color = 'var(--warning)';
-            trafficBadge.style.borderColor = 'rgba(245, 158, 11, 0.2)';
+    } else if (state === 'paused') {
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--warning)';
+            indicator.style.boxShadow = '0 0 10px var(--warning)';
+            indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
+        if (statusText) {
+            statusText.innerHTML = `PAUSADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="resume">Reanudar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.style.color = 'var(--warning)';
+        }
+        updateTrafficBadgeStatus('disconnected');
     } else if (state === 'finished') {
         if (indicator) {
             indicator.style.backgroundColor = 'var(--primary)';
@@ -753,29 +857,13 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `COMPLETADO <a href="#" id="btn-reconnect-sse" style="color: var(--primary); text-decoration: underline; margin-left: 6px; font-size: 0.75rem;">[Reconectar]</a>`;
+            statusText.innerHTML = `COMPLETADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
             statusText.style.color = 'var(--primary)';
-            
-            // Attach reconnection listener with a brief delay to guarantee the element is loaded
-            setTimeout(() => {
-                const btnReconnect = document.getElementById('btn-reconnect-sse');
-                if (btnReconnect) {
-                    btnReconnect.addEventListener('click', (e) => {
-                        e.preventDefault();
-                        handleManualReconnection();
-                    });
-                }
-            }, 10);
-        }
-        if (trafficBadge) {
-            trafficBadge.textContent = 'INACTIVO / COMPLETADO';
-            trafficBadge.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
-            trafficBadge.style.color = 'var(--primary)';
-            trafficBadge.style.borderColor = 'rgba(59, 130, 246, 0.2)';
         }
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
+        updateTrafficBadgeStatus('finished');
     } else if (state === 'disconnected') {
         if (indicator) {
             indicator.style.backgroundColor = 'var(--text-muted)';
@@ -783,28 +871,13 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `DESCONECTADO <a href="#" id="btn-reconnect-sse" style="color: var(--primary); text-decoration: underline; margin-left: 6px; font-size: 0.75rem;">[Conectar]</a>`;
+            statusText.innerHTML = `DESCONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
             statusText.style.color = 'var(--text-muted)';
-            
-            setTimeout(() => {
-                const btnReconnect = document.getElementById('btn-reconnect-sse');
-                if (btnReconnect) {
-                    btnReconnect.addEventListener('click', (e) => {
-                        e.preventDefault();
-                        handleManualReconnection();
-                    });
-                }
-            }, 10);
-        }
-        if (trafficBadge) {
-            trafficBadge.textContent = 'DESCONECTADO';
-            trafficBadge.style.backgroundColor = 'rgba(148, 163, 184, 0.1)';
-            trafficBadge.style.color = 'var(--text-muted)';
-            trafficBadge.style.borderColor = 'rgba(148, 163, 184, 0.2)';
         }
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
+        updateTrafficBadgeStatus('disconnected');
     } else { // active / idle
         if (indicator) {
             indicator.style.backgroundColor = 'var(--success)';
@@ -812,19 +885,34 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow 2s infinite';
         }
         if (statusText) {
-            statusText.textContent = 'SUCCESS';
+            statusText.innerHTML = `SUCCESS <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
             statusText.style.color = 'var(--success)';
-        }
-        if (trafficBadge) {
-            trafficBadge.textContent = 'MONITOREANDO / ACTIVO';
-            trafficBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
-            trafficBadge.style.color = 'var(--success)';
-            trafficBadge.style.borderColor = 'rgba(16, 185, 129, 0.2)';
         }
         if (selectRefresh && window.location.protocol !== 'file:') {
             selectRefresh.disabled = true;
         }
     }
+
+    // Attach dynamic actions listener for dropdown selector
+    setTimeout(() => {
+        const selectActions = document.getElementById('select-status-actions');
+        if (selectActions) {
+            selectActions.addEventListener('change', (e) => {
+                const action = e.target.value;
+                if (action === 'connect') {
+                    handleManualReconnection();
+                } else if (action === 'pause') {
+                    pauseSSE();
+                } else if (action === 'resume') {
+                    resumeSSE();
+                } else if (action === 'terminate') {
+                    terminateSSE();
+                } else if (action === 'disconnect') {
+                    disconnectSSE("Monitoreo desconectado manualmente por el usuario.");
+                }
+            });
+        }
+    }, 10);
 }
 
 // Log actions to the terminal widget
@@ -1052,6 +1140,10 @@ function disconnectSSE(logMessage) {
         clearInterval(sseConnectionLossCountdownInterval);
         sseConnectionLossCountdownInterval = null;
     }
+    if (trafficActivityTimeoutId) {
+        clearTimeout(trafficActivityTimeoutId);
+        trafficActivityTimeoutId = null;
+    }
 
     isShowingInactivityModal = false;
     isShowingConnectionLossModal = false;
@@ -1061,6 +1153,7 @@ function disconnectSSE(logMessage) {
     }
     
     updateActivityStatus('disconnected');
+    updateTrafficBadgeStatus('disconnected');
 }
 
 // Reset the 20-second inactivity timer and programmatically dismiss the modal if open
@@ -1087,8 +1180,8 @@ function resetSseInactivityTimer() {
         hideConfirmModalProgrammatically(true);
     }
 
-    // Schedule the next inactivity check in 20 seconds
-    if (sseSource) {
+    // Schedule the next inactivity check in 20 seconds only if it hasn't been shown in this launch
+    if (sseSource && !inactivityPromptShownThisLaunch) {
         sseInactivityTimeoutId = setTimeout(() => {
             triggerSseInactivityPrompt();
         }, 20000);
@@ -1098,7 +1191,9 @@ function resetSseInactivityTimer() {
 // Trigger the inactivity confirmation prompt with a 1-minute countdown
 function triggerSseInactivityPrompt() {
     if (!sseSource) return;
+    if (inactivityPromptShownThisLaunch) return;
 
+    inactivityPromptShownThisLaunch = true;
     logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
     isShowingInactivityModal = true;
     
@@ -1128,10 +1223,8 @@ function triggerSseInactivityPrompt() {
             }
             hideConfirmModalProgrammatically(false);
             
-            // Auto finish run & disconnect
             const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
-            stopActiveLevelRun('COMPLETADO');
-            disconnectSSE(`Monitoreo finalizado. SSE desconectado tras 1 minuto de inactividad (${finishedRunName}).`);
+            pauseSSE(`Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta) (${finishedRunName}).`);
             
             // Redirigir a pestaña de resumen
             const summaryTab = document.getElementById('menu-item-level-summary');
@@ -1155,9 +1248,10 @@ function triggerSseInactivityPrompt() {
             }
             isShowingInactivityModal = false;
 
+            const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
             if (confirmed) {
                 // "Sí, ver resumen" clicked
-                const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
+                logAction(`Respuesta de inactividad: Sí, ver resumen (Monitoreo terminado como completado para ${finishedRunName}).`);
                 stopActiveLevelRun('COMPLETADO');
                 disconnectSSE(`Monitoreo finalizado por usuario. SSE desconectado (${finishedRunName}).`);
                 
@@ -1166,7 +1260,7 @@ function triggerSseInactivityPrompt() {
                 if (summaryTab) summaryTab.click();
             } else {
                 // "No, mantener conectado" clicked
-                logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+                logAction(`Respuesta de inactividad: No, mantener conectado (Conexión mantenida activa para ${finishedRunName}).`);
                 resetSseInactivityTimer();
             }
         });
@@ -1193,7 +1287,7 @@ function triggerSseInactivityPrompt() {
                 sseInactivityCountdownInterval = null;
             }
             hideConfirmModalProgrammatically(false);
-            disconnectSSE("Monitoreo finalizado. SSE desconectado por inactividad (timeout de 1 minuto).");
+            pauseSSE("Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta).");
         }, 60000);
 
         showConfirmModal(
@@ -1214,9 +1308,10 @@ function triggerSseInactivityPrompt() {
             isShowingInactivityModal = false;
 
             if (confirmed) {
-                logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+                logAction("Respuesta de inactividad: Proseguir (Conexión en tiempo real mantenida activa).");
                 resetSseInactivityTimer();
             } else {
+                logAction("Respuesta de inactividad: Desconectar (Monitoreo finalizado).");
                 disconnectSSE("Monitoreo finalizado. SSE desconectado por el usuario.");
             }
         });
@@ -2461,9 +2556,9 @@ function startLevelEmission(levelName) {
     // Start live duration counter
     if (activeLevelIntervalId) clearInterval(activeLevelIntervalId);
     activeLevelIntervalId = setInterval(() => {
-        if (activeLevelRun) {
-            const elapsed = Math.floor((Date.now() - startTime.getTime()) / 1000);
-            activeLevelRun.duration = elapsed;
+        if (activeLevelRun && activeLevelRun.status === 'PROCESANDO') {
+            activeLevelRun.duration = (activeLevelRun.duration || 0) + 1;
+            const elapsed = activeLevelRun.duration;
             
             // Update live panel
             const durationEl = document.getElementById('txt-live-duration');
@@ -2492,7 +2587,7 @@ function stopActiveLevelRun(finalStatus = 'COMPLETADO') {
     }
 
     if (activeLevelRun) {
-        activeLevelRun.endTime = new Date().toISOString();
+        activeLevelRun.endTime = activeLevelRun.pausedTime || new Date().toISOString();
         activeLevelRun.status = finalStatus;
         
         // Save state
@@ -2525,7 +2620,7 @@ function updateLiveInfoPanel() {
     if (activeLevelRun) {
         liveInfoPanel.style.display = 'flex';
         if (liveStatus) {
-            liveStatus.textContent = 'PROCESANDO';
+            liveStatus.textContent = activeLevelRun.status;
             liveStatus.className = 'live-info-val text-warning';
         }
         if (liveLevelName) liveLevelName.textContent = activeLevelRun.versionName;
@@ -2594,13 +2689,13 @@ function renderLevelSummaryTable() {
         const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
         const durationText = formatDurationSecs(run.duration);
         
-        let statusClass = 'badge-status-pending';
+        let statusClass = 'badge-status-failed'; // default fallback
         if (run.status === 'COMPLETADO') {
             statusClass = 'badge-status-success';
         } else if (run.status === 'PROCESANDO') {
             statusClass = 'badge-status-inprogress';
-        } else {
-            statusClass = 'badge-status-failed'; // Disconnected / inactive
+        } else if (run.status === 'PAUSADO') {
+            statusClass = 'badge-status-paused';
         }
 
         tr.innerHTML = `

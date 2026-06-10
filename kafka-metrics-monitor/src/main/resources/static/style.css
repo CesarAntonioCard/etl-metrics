@@ -1584,3 +1584,33 @@ tr:hover td {
 .live-info-val.text-success {
     color: var(--success) !important;
 }
+
+/* Custom styles for select action control in header */
+.select-status-actions {
+    background: rgba(255, 255, 255, 0.05);
+    color: white;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 2px 8px;
+    outline: none;
+    font-size: 0.75rem;
+    cursor: pointer;
+    font-weight: 600;
+    margin-left: 8px;
+    transition: all 0.2s ease;
+}
+.select-status-actions:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: var(--primary);
+}
+.select-status-actions option {
+    background: var(--bg-surface);
+    color: white;
+}
+
+/* Paused status badge for levels summary */
+.badge-status-paused {
+    background-color: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    color: var(--warning);
+}
