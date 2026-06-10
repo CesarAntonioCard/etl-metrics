@@ -65,6 +65,14 @@ let topicsAbortController = null;
 let dltListAbortController = null;
 let sseAutoCloseTimeout = null;
 let sseKeepAliveExplicit = false;
+let sseInactivityTimeoutId = null;
+let sseDisconnectCountdownTimeoutId = null;
+let currentModalCleanup = null;
+let sseInactivityCountdownInterval = null;
+let sseConnectionLossCountdownInterval = null;
+let sseConnectionLossTimeoutId = null;
+let isShowingInactivityModal = false;
+let isShowingConnectionLossModal = false;
 
 // Activity detection state
 let lastTotalReceived = null;
@@ -176,7 +184,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info') {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null) {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -191,21 +199,23 @@ function showConfirmModal(title, message, type = 'info') {
         msgEl.textContent = message;
 
         btnAction.className = 'btn btn-sm';
+        btnCancel.textContent = cancelText || 'Cancelar';
+
         if (type === 'danger') {
             btnAction.classList.add('btn-danger');
-            btnAction.textContent = 'Eliminar';
+            btnAction.textContent = actionText || 'Eliminar';
             iconBg.style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
             iconBg.style.color = 'var(--danger)';
             icon.setAttribute('data-lucide', 'alert-triangle');
         } else if (type === 'warning') {
             btnAction.classList.add('btn-primary');
-            btnAction.textContent = (keepActive ? 'Mantener activo' : 'Proceder');
+            btnAction.textContent = actionText || 'Proceder';
             iconBg.style.backgroundColor = 'rgba(245, 158, 11, 0.1)';
             iconBg.style.color = 'var(--warning)';
             icon.setAttribute('data-lucide', 'alert-circle');
         } else {
             btnAction.classList.add('btn-primary');
-            btnAction.textContent = 'Confirmar';
+            btnAction.textContent = actionText || 'Confirmar';
             iconBg.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
             iconBg.style.color = 'var(--primary)';
             icon.setAttribute('data-lucide', 'help-circle');
@@ -228,8 +238,11 @@ function showConfirmModal(title, message, type = 'info') {
 
             btnAction.onclick = null;
             btnCancel.onclick = null;
+            currentModalCleanup = null;
             resolve(result);
         }
+
+        currentModalCleanup = cleanup;
 
         btnAction.onclick = () => cleanup(true);
         btnCancel.onclick = () => cleanup(false);
@@ -458,6 +471,21 @@ function flashActivityStatus() {
 
 // SSE Connection Manager
 function connectSSE() {
+    // Clear any pending inactivity/connection-loss countdowns or timers
+    if (sseInactivityTimeoutId) clearTimeout(sseInactivityTimeoutId);
+    if (sseDisconnectCountdownTimeoutId) clearTimeout(sseDisconnectCountdownTimeoutId);
+    if (sseInactivityCountdownInterval) clearInterval(sseInactivityCountdownInterval);
+    if (sseConnectionLossTimeoutId) clearTimeout(sseConnectionLossTimeoutId);
+    if (sseConnectionLossCountdownInterval) clearInterval(sseConnectionLossCountdownInterval);
+    
+    sseInactivityTimeoutId = null;
+    sseDisconnectCountdownTimeoutId = null;
+    sseInactivityCountdownInterval = null;
+    sseConnectionLossTimeoutId = null;
+    sseConnectionLossCountdownInterval = null;
+    isShowingInactivityModal = false;
+    isShowingConnectionLossModal = false;
+
     if (sseSource) {
         sseSource.onerror = null;
         sseSource.close();
@@ -469,15 +497,21 @@ function connectSSE() {
 
     sseSource.onopen = () => {
         console.log("SSE connection opened successfully.");
+        logAction("Conexión en tiempo real abierta con éxito.");
         updateActivityStatus('active');
+        resetSseInactivityTimer();
     };
 
     sseSource.addEventListener('connect', (e) => {
         console.log("SSE Connection established:", e.data);
+        logAction("Conexión establecida con el servidor.");
+        resetSseInactivityTimer();
     });
 
     sseSource.addEventListener('received', (e) => {
         console.log("SSE event received: RECEIVED", e.data);
+        logAction("Mensaje recibido: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -485,6 +519,8 @@ function connectSSE() {
 
     sseSource.addEventListener('success', (e) => {
         console.log("SSE event received: SUCCESS", e.data);
+        logAction("Procesamiento exitoso: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -492,6 +528,8 @@ function connectSSE() {
 
     sseSource.addEventListener('dlt', (e) => {
         console.log("SSE event received: DLT", e.data);
+        logAction("Error DLT detectado: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -500,6 +538,8 @@ function connectSSE() {
 
     sseSource.addEventListener('reprocess', (e) => {
         console.log("SSE event received: REPROCESS", e.data);
+        logAction("Mensaje reprocesado: " + e.data);
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -508,6 +548,8 @@ function connectSSE() {
 
     sseSource.addEventListener('reset', (e) => {
         console.log("SSE event received: RESET", e.data);
+        logAction("Métricas del servidor reiniciadas.");
+        resetSseInactivityTimer();
         flashActivityStatus();
         fetchGlobalMetrics();
         fetchTopics();
@@ -519,18 +561,89 @@ function connectSSE() {
     });
 
     sseSource.onerror = (err) => {
-        console.warn("SSE Connection lost. Retrying in 5 seconds...", err);
+        console.warn("SSE Connection lost. Handling connection loss...", err);
+        
+        // Log connection loss to terminal
+        logAction("Conexión con el servidor perdida.");
+
+        // Visual status update
         const indicator = document.querySelector('.pulse-indicator');
         const statusText = document.getElementById('txt-status-text');
         if (indicator && statusText) {
             indicator.style.backgroundColor = 'var(--danger)';
             indicator.style.boxShadow = '0 0 10px var(--danger)';
             indicator.style.animation = 'pulse-glow-danger 1s infinite';
-            statusText.textContent = 'DESCONECTADO (Reconectando...)';
+            statusText.textContent = 'CONEXIÓN PERDIDA';
             statusText.style.color = 'var(--danger)';
         }
-        sseSource.close();
-        setTimeout(connectSSE, 5000);
+
+        // Close current SSE connection
+        if (sseSource) {
+            sseSource.close();
+            sseSource = null;
+        }
+
+        // Clear existing inactivity timers
+        if (sseInactivityTimeoutId) {
+            clearTimeout(sseInactivityTimeoutId);
+            sseInactivityTimeoutId = null;
+        }
+
+        // Trigger connection loss prompt
+        isShowingConnectionLossModal = true;
+        let secondsLeft = 60;
+        const getMessageText = (sec) => 
+            `Se ha perdido la conexión con el servidor. ¿Deseas intentar restablecer la conexión o desconectarte? Se desconectará permanentemente en ${sec} segundos si no prosigues.`;
+
+        // Start interval for countdown
+        sseConnectionLossCountdownInterval = setInterval(() => {
+            secondsLeft--;
+            const messageEl = document.getElementById('confirm-modal-message');
+            if (messageEl) {
+                messageEl.textContent = getMessageText(secondsLeft);
+            }
+            if (secondsLeft <= 0) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+        }, 1000);
+
+        // Start timeout for auto-disconnect
+        sseConnectionLossTimeoutId = setTimeout(() => {
+            if (sseConnectionLossCountdownInterval) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+            hideConfirmModalProgrammatically(false);
+            disconnectSSE("Monitoreo finalizado. SSE desconectado tras pérdida de conexión con el servidor (timeout de 1 minuto).");
+        }, 60000);
+
+        showConfirmModal(
+            'Conexión Perdida',
+            getMessageText(secondsLeft),
+            'warning',
+            'Proseguir', // resolve as true to attempt reconnect
+            'Desconectar'
+        ).then((confirmed) => {
+            // Clear interval and timeout
+            if (sseConnectionLossCountdownInterval) {
+                clearInterval(sseConnectionLossCountdownInterval);
+                sseConnectionLossCountdownInterval = null;
+            }
+            if (sseConnectionLossTimeoutId) {
+                clearTimeout(sseConnectionLossTimeoutId);
+                sseConnectionLossTimeoutId = null;
+            }
+            isShowingConnectionLossModal = false;
+
+            if (confirmed) {
+                logAction("Intentando restablecer la conexión en tiempo real con el servidor.");
+                connectSSE();
+                loadAllData();
+            } else {
+                disconnectSSE("Monitoreo finalizado. Conexión cancelada por el usuario tras pérdida de enlace.");
+            }
+        });
     };
 }
 
@@ -793,69 +906,146 @@ function renderDashboardSummary() {
     document.getElementById('pb-dlt-rate').style.width = `${dltPercent}%`;
 
     checkMetricIncrements();
-    checkSseAutoClose();
 }
 
-// Check if SSE should be closed automatically (after processing completes)
-function checkSseAutoClose() {
-    if (!globalMetricsData) return;
+// Hide the confirmation modal programmatically by triggering its cleanup
+function hideConfirmModalProgrammatically(resolveValue = false) {
+    if (typeof currentModalCleanup === 'function') {
+        currentModalCleanup(resolveValue);
+    }
+}
 
-    const totalReceived = globalMetricsData.totalMsgReceived || 0;
-    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+// Disconnect the SSE connection completely and clean up all related timers and flags
+function disconnectSSE(logMessage) {
+    if (sseSource) {
+        sseSource.onerror = null;
+        sseSource.close();
+        sseSource = null;
+    }
+    
+    // Clear all inactivity and countdown timers
+    if (sseInactivityTimeoutId) {
+        clearTimeout(sseInactivityTimeoutId);
+        sseInactivityTimeoutId = null;
+    }
+    if (sseDisconnectCountdownTimeoutId) {
+        clearTimeout(sseDisconnectCountdownTimeoutId);
+        sseDisconnectCountdownTimeoutId = null;
+    }
+    if (sseInactivityCountdownInterval) {
+        clearInterval(sseInactivityCountdownInterval);
+        sseInactivityCountdownInterval = null;
+    }
+    if (sseConnectionLossTimeoutId) {
+        clearTimeout(sseConnectionLossTimeoutId);
+        sseConnectionLossTimeoutId = null;
+    }
+    if (sseConnectionLossCountdownInterval) {
+        clearInterval(sseConnectionLossCountdownInterval);
+        sseConnectionLossCountdownInterval = null;
+    }
 
-    // Si vuelven a haber pendientes (nuevo lote), permitimos que el auto-close se active en el futuro
-    if (pendingVal > 0) {
-        sseKeepAliveExplicit = false;
-        if (sseAutoCloseTimeout) {
-            clearTimeout(sseAutoCloseTimeout);
-            sseAutoCloseTimeout = null;
+    isShowingInactivityModal = false;
+    isShowingConnectionLossModal = false;
+
+    if (logMessage) {
+        logAction(logMessage);
+    }
+    
+    updateActivityStatus('finished');
+}
+
+// Reset the 20-second inactivity timer and programmatically dismiss the modal if open
+function resetSseInactivityTimer() {
+    // Clear the inactivity check timer
+    if (sseInactivityTimeoutId) {
+        clearTimeout(sseInactivityTimeoutId);
+        sseInactivityTimeoutId = null;
+    }
+    // Clear countdown timers if they are running
+    if (sseDisconnectCountdownTimeoutId) {
+        clearTimeout(sseDisconnectCountdownTimeoutId);
+        sseDisconnectCountdownTimeoutId = null;
+    }
+    if (sseInactivityCountdownInterval) {
+        clearInterval(sseInactivityCountdownInterval);
+        sseInactivityCountdownInterval = null;
+    }
+
+    // If we were showing the inactivity warning modal and we just got an event,
+    // we can close the modal programmatically by resolving it as true (proseguir)
+    if (isShowingInactivityModal) {
+        isShowingInactivityModal = false;
+        hideConfirmModalProgrammatically(true);
+    }
+
+    // Schedule the next inactivity check in 20 seconds
+    if (sseSource) {
+        sseInactivityTimeoutId = setTimeout(() => {
+            triggerSseInactivityPrompt();
+        }, 20000);
+    }
+}
+
+// Trigger the inactivity confirmation prompt with a 1-minute countdown
+function triggerSseInactivityPrompt() {
+    if (!sseSource) return;
+
+    logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
+    isShowingInactivityModal = true;
+    
+    let secondsLeft = 60;
+    const getMessageText = (sec) => 
+        `El sistema no ha recibido eventos en 20 segundos. ¿Deseas mantener la conexión activa o desconectarla? Se desconectará automáticamente en ${sec} segundos si no prosigues.`;
+
+    // Start interval to update message text dynamically every second
+    sseInactivityCountdownInterval = setInterval(() => {
+        secondsLeft--;
+        const messageEl = document.getElementById('confirm-modal-message');
+        if (messageEl) {
+            messageEl.textContent = getMessageText(secondsLeft);
         }
-        return;
-    }
-
-    // Si el usuario ya solicitó mantenerlo activo para este lote inactivo, no hacemos nada
-    if (sseKeepAliveExplicit) {
-        return;
-    }
-
-    // Si hay mensajes procesados y ya no hay mensajes pendientes (fin del lote)
-    if (totalReceived > 0 && pendingVal === 0) {
-        if (sseSource && !sseAutoCloseTimeout) {
-            console.log("Detección de fin de procesamiento: Iniciando temporizador de 10 segundos para consultar desconexión de SSE.");
-            // Retraso de 10 segundos según lo solicitado
-            sseAutoCloseTimeout = setTimeout(async () => {
-                // Verificar de nuevo las condiciones
-                const currentReceived = globalMetricsData ? globalMetricsData.totalMsgReceived : 0;
-                const currentPending = globalMetricsData ? globalMetricsData.totalMsgPendingProcessing : 0;
-                
-                if (currentReceived > 0 && currentPending === 0 && sseSource && !sseKeepAliveExplicit) {
-                    // Desactivamos temporalmente el timeout para que no se duplique
-                    sseAutoCloseTimeout = null;
-                    
-                    // Mostrar popup interactivo
-                    const keepActive = await showConfirmModal(
-                        'Monitoreo Inactivo',
-                        'El procesamiento de mensajes ha finalizado. ¿Deseas mantener la conexión en tiempo real activa o desconectarla?',
-                        'warning'
-                    );
-                    
-                    if (keepActive) {
-                        sseKeepAliveExplicit = true;
-                        logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
-                    } else {
-                        console.log("Cerrando conexión SSE a solicitud del usuario.");
-                        sseSource.onerror = null;
-                        sseSource.close();
-                        sseSource = null;
-                        logAction("Monitoreo finalizado. SSE desconectado por el usuario.");
-                        updateActivityStatus('finished');
-                    }
-                } else {
-                    sseAutoCloseTimeout = null;
-                }
-            }, 10000);
+        if (secondsLeft <= 0) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
         }
-    }
+    }, 1000);
+
+    // Start timeout for the 1-minute automatic disconnection
+    sseDisconnectCountdownTimeoutId = setTimeout(() => {
+        if (sseInactivityCountdownInterval) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
+        }
+        hideConfirmModalProgrammatically(false);
+        disconnectSSE("Monitoreo finalizado. SSE desconectado por inactividad (timeout de 1 minuto).");
+    }, 60000);
+
+    showConfirmModal(
+        'Monitoreo Inactivo',
+        getMessageText(secondsLeft),
+        'warning',
+        'Proseguir',
+        'Desconectar'
+    ).then((confirmed) => {
+        // Clear interval and timeout since we got user response
+        if (sseInactivityCountdownInterval) {
+            clearInterval(sseInactivityCountdownInterval);
+            sseInactivityCountdownInterval = null;
+        }
+        if (sseDisconnectCountdownTimeoutId) {
+            clearTimeout(sseDisconnectCountdownTimeoutId);
+            sseDisconnectCountdownTimeoutId = null;
+        }
+        isShowingInactivityModal = false;
+
+        if (confirmed) {
+            logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+            resetSseInactivityTimer();
+        } else {
+            disconnectSSE("Monitoreo finalizado. SSE desconectado por el usuario.");
+        }
+    });
 }
 
 // Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
