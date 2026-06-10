@@ -21,6 +21,8 @@ import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 import pe.ms4m.kafka.etl.metrics.service.SseService;
+import pe.ms4m.kafka.etl.metrics.entity.LevelRunEntity;
+import pe.ms4m.kafka.etl.metrics.service.LevelRunsService;
 
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +38,7 @@ public class MetricsController {
     private final MetricsQueryService metricsQueryService;
     private final DltReprocessService dltReprocessService;
     private final SseService sseService;
+    private final LevelRunsService levelRunsService;
 
     @GetMapping(value = "/sse", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribeSse() {
@@ -281,6 +284,31 @@ public class MetricsController {
     @ResponseStatus(org.springframework.http.HttpStatus.OK)
     public void handleClientDisconnect(Exception ex) {
         log.info("SSE client disconnected voluntarily or connection was closed: {}", ex.getMessage());
+    }
+
+    @Operation(summary = "Get all level runs",
+            description = "Returns a list of all level runs history")
+    @GetMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<List<LevelRunEntity>>> getAllLevelRuns() {
+        List<LevelRunEntity> list = levelRunsService.getAllLevelRuns();
+        return ResponseEntity.ok(ApiDtoResponse.success(list));
+    }
+
+    @Operation(summary = "Save or update a level run",
+            description = "Creates a new level run or updates an existing one")
+    @PostMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<LevelRunEntity>> saveOrUpdateLevelRun(
+            @RequestBody LevelRunEntity levelRun) {
+        LevelRunEntity saved = levelRunsService.saveOrUpdateLevelRun(levelRun);
+        return ResponseEntity.ok(ApiDtoResponse.success(saved));
+    }
+
+    @Operation(summary = "Clear all level runs history",
+            description = "Deletes all level runs from the database")
+    @DeleteMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<Void>> clearLevelRunsHistory() {
+        levelRunsService.clearHistory();
+        return ResponseEntity.ok(ApiDtoResponse.success(null, "Level runs history cleared successfully"));
     }
 
 }

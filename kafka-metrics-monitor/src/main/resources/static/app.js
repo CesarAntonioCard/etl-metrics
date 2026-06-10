@@ -97,9 +97,11 @@ let topicsSortKey = 'topic';
 let topicsSortDir = 'asc';
 
 // Levels & processing runs state variables
-let levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
+let levelRuns = [];
 let activeLevelRun = null;
 let activeLevelIntervalId = null;
+let levelRunsSortKey = 'lastUpdated';
+let levelRunsSortDir = 'desc';
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
 const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 1500);
@@ -193,20 +195,6 @@ function checkMetricIncrements() {
 
 // Initial loading sequence
 document.addEventListener('DOMContentLoaded', () => {
-    // Clean up any stale active runs from previous sessions
-    let modifiedRuns = false;
-    levelRuns.forEach(run => {
-        if (run.status === 'PROCESANDO' || run.status === 'PAUSADO') {
-            run.status = 'DESCONECTADO';
-            run.endTime = new Date().toISOString();
-            run.lastUpdated = new Date().toISOString();
-            modifiedRuns = true;
-        }
-    });
-    if (modifiedRuns) {
-        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
-    }
-
     lucide.createIcons();
     initTabNavigation();
     initControlListeners();
@@ -215,14 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
     restoreSidebarState();
     logAction('Monitoreo inicializado.');
     loadAllData();
-
-    // Show sidebar tab if there is history
-    if (levelRuns.length > 0) {
-        const sidebarTab = document.getElementById('menu-item-level-summary-container');
-        if (sidebarTab) {
-            sidebarTab.style.display = 'block';
-        }
-    }
+    loadLevelRuns(); // Load level runs from database
 });
 
 // Tab Navigation management
@@ -581,6 +562,12 @@ function connectSSE() {
         updateActivityStatus('active');
         updateTrafficBadgeStatus('active');
         resetSseInactivityTimer();
+        
+        // Sync on reconnect: push active run duration/state to database
+        if (activeLevelRun) {
+            logAction("Sincronizando ejecución activa con la base de datos tras reconexión...");
+            saveLevelRunToDb(activeLevelRun);
+        }
     };
 
     sseSource.addEventListener('connect', (e) => {
@@ -782,6 +769,7 @@ function pauseSSE(logMessage = "Monitoreo pausado por el usuario.") {
         activeLevelRun.pausedTime = new Date().toISOString();
         activeLevelRun.lastUpdated = new Date().toISOString();
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        saveLevelRunToDb(activeLevelRun);
         updateLiveInfoPanel();
         renderLevelSummaryTable();
     }
@@ -811,6 +799,7 @@ function resumeSSE() {
         activeLevelRun.pausedTime = null;
         activeLevelRun.lastUpdated = new Date().toISOString();
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        saveLevelRunToDb(activeLevelRun);
         updateLiveInfoPanel();
         renderLevelSummaryTable();
     }
@@ -888,7 +877,7 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow 2s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `SUCCESS <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.innerHTML = `CONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
             statusText.style.color = 'var(--success)';
         }
         if (selectRefresh && window.location.protocol !== 'file:') {
@@ -2467,6 +2456,11 @@ function initLevelFlowControls() {
                 'danger'
             );
             if (confirmed) {
+                try {
+                    await fetch(`${API_BASE}/level-runs`, { method: 'DELETE' });
+                } catch (err) {
+                    console.error("Failed to delete history on server:", err);
+                }
                 levelRuns = [];
                 localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
                 const sidebarTab = document.getElementById('menu-item-level-summary-container');
@@ -2484,6 +2478,21 @@ function initLevelFlowControls() {
             }
         });
     }
+
+    // Bind level summary table sorting headers
+    const levelHeaders = document.querySelectorAll('#view-level-summary th.sortable');
+    levelHeaders.forEach(th => {
+        th.addEventListener('click', () => {
+            const key = th.getAttribute('data-sort-key');
+            if (levelRunsSortKey === key) {
+                levelRunsSortDir = levelRunsSortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                levelRunsSortKey = key;
+                levelRunsSortDir = 'asc';
+            }
+            renderLevelSummaryTable();
+        });
+    });
 
     // Render initially
     renderLevelSummaryTable();
@@ -2534,6 +2543,10 @@ function reopenLevelRun(runToReopen) {
     activeLevelRun.endTime = null;
     activeLevelRun.pausedTime = null;
     activeLevelRun.lastUpdated = new Date().toISOString();
+
+    // Save state
+    localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+    saveLevelRunToDb(activeLevelRun);
 
     // Connect SSE
     connectSSE();
@@ -2631,6 +2644,7 @@ function startLevelEmission(levelName) {
 
     levelRuns.unshift(activeLevelRun);
     localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+    saveLevelRunToDb(activeLevelRun);
 
     // Show sidebar tab
     const sidebarTab = document.getElementById('menu-item-level-summary-container');
@@ -2661,6 +2675,7 @@ function stopActiveLevelRun(finalStatus = 'COMPLETADO') {
         
         // Save state
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        saveLevelRunToDb(activeLevelRun);
         
         logAction(`Monitoreo finalizado para ${activeLevelRun.versionName}. Estado: ${finalStatus}`);
         activeLevelRun = null;
@@ -2751,11 +2766,27 @@ function renderLevelSummaryTable() {
         return;
     }
 
-    // Sort levelRuns in-place by lastUpdated (or startTime as fallback) descending
+    // Update sort headers indicators in HTML for level runs
+    updateLevelRunsSortHeaders();
+
+    // Sort levelRuns in-place based on levelRunsSortKey and levelRunsSortDir
     levelRuns.sort((a, b) => {
-        const timeA = new Date(a.lastUpdated || a.startTime).getTime();
-        const timeB = new Date(b.lastUpdated || b.startTime).getTime();
-        return timeB - timeA;
+        let valA = a[levelRunsSortKey];
+        let valB = b[levelRunsSortKey];
+
+        // Handle string comparison (versionName, startTime, endTime, status, lastUpdated)
+        if (typeof valA === 'string' || valA instanceof String) {
+            valA = valA.toLowerCase();
+            valB = (valB || '').toLowerCase();
+            if (valA < valB) return levelRunsSortDir === 'asc' ? -1 : 1;
+            if (valA > valB) return levelRunsSortDir === 'asc' ? 1 : -1;
+            return 0;
+        }
+
+        // Handle numeric comparison (duration, id)
+        valA = valA || 0;
+        valB = valB || 0;
+        return levelRunsSortDir === 'asc' ? valA - valB : valB - valA;
     });
 
     levelRuns.forEach(run => {
@@ -2811,4 +2842,87 @@ function handleManualReconnection() {
 
     // Trigger confirmation popup
     triggerLevelSelectionConfirmation(selectedLevel);
+}
+
+async function loadLevelRuns() {
+    try {
+        const response = await fetch(`${API_BASE}/level-runs`);
+        if (!response.ok) throw new Error('Level runs API error');
+        const json = await response.json();
+        levelRuns = json.data || [];
+        
+        // Show/hide sidebar tab based on level runs history
+        const sidebarTab = document.getElementById('menu-item-level-summary-container');
+        if (sidebarTab) {
+            sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
+        }
+        
+        // Sync local storage state to match DB
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        
+        // Find if there is an active run
+        activeLevelRun = levelRuns.find(run => run.status === 'PROCESANDO');
+        if (activeLevelRun) {
+            // Restore select
+            const selectLevelFlow = document.getElementById('select-level-flow');
+            if (selectLevelFlow) {
+                selectLevelFlow.value = activeLevelRun.level;
+            }
+            startActiveLevelTimer();
+        }
+        
+        updateLiveInfoPanel();
+        renderLevelSummaryTable();
+    } catch (error) {
+        console.error('Failed to load level runs from database, falling back to LocalStorage:', error);
+        levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
+        
+        const sidebarTab = document.getElementById('menu-item-level-summary-container');
+        if (sidebarTab) {
+            sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
+        }
+        
+        activeLevelRun = levelRuns.find(run => run.status === 'PROCESANDO');
+        if (activeLevelRun) {
+            const selectLevelFlow = document.getElementById('select-level-flow');
+            if (selectLevelFlow) {
+                selectLevelFlow.value = activeLevelRun.level;
+            }
+            startActiveLevelTimer();
+        }
+        updateLiveInfoPanel();
+        renderLevelSummaryTable();
+    }
+}
+
+async function saveLevelRunToDb(run) {
+    if (!run) return;
+    try {
+        const response = await fetch(`${API_BASE}/level-runs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(run)
+        });
+        if (!response.ok) throw new Error('Save level run API error');
+        console.log("Level run successfully synced to database:", run.versionName);
+    } catch (error) {
+        console.error('Failed to save level run to database:', error);
+    }
+}
+
+function updateLevelRunsSortHeaders() {
+    const headers = document.querySelectorAll('#view-level-summary th.sortable');
+    headers.forEach(th => {
+        const key = th.getAttribute('data-sort-key');
+        const icon = th.querySelector('.sort-icon');
+        if (!icon) return;
+
+        if (key === levelRunsSortKey) {
+            icon.textContent = levelRunsSortDir === 'asc' ? ' ▲' : ' ▼';
+            th.style.color = 'var(--primary)';
+        } else {
+            icon.textContent = ' ⇅';
+            th.style.color = '';
+        }
+    });
 }
