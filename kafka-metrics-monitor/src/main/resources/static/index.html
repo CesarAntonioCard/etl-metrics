@@ -96,18 +96,13 @@
                             <i data-lucide="play-circle" style="width: 18px; height: 18px; color: var(--primary);"></i>
                             <span>Flujo por Nivel:</span>
                         </label>
-                        <div class="select-wrapper-custom">
+                        <div class="select-wrapper-custom" style="display: flex; gap: 8px; align-items: center;">
                             <select id="select-level-flow" class="select-custom">
                                 <option value="" disabled selected>Seleccione un nivel...</option>
-                                <option value="Nivel 1">Nivel 1</option>
-                                <option value="Nivel 2">Nivel 2</option>
-                                <option value="Nivel 3">Nivel 3</option>
-                                <option value="Nivel 4">Nivel 4</option>
-                                <option value="Nivel 5">Nivel 5</option>
-                                <option value="Nivel 6">Nivel 6</option>
-                                <option value="Nivel 7">Nivel 7</option>
-                                <option value="Nivel 8">Nivel 8</option>
                             </select>
+                            <button id="btn-edit-level" class="btn btn-secondary btn-sm" type="button" title="Editar Nombre del Nivel Seleccionado" style="padding: 8px; border-radius: 8px;">
+                                <i data-lucide="edit" style="width: 14px; height: 14px;"></i>
+                            </button>
                         </div>
                         <div class="add-level-input-group">
                             <input type="text" id="input-new-level" placeholder="Escribe nuevo nivel..." class="input-custom" />
@@ -442,6 +437,7 @@
                 <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1;">
                     <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
                     <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
+                    <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
                 </div>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">

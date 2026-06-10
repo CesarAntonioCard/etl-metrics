@@ -194,7 +194,7 @@ function checkMetricIncrements() {
 }
 
 // Initial loading sequence
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     lucide.createIcons();
     initTabNavigation();
     initControlListeners();
@@ -203,7 +203,8 @@ document.addEventListener('DOMContentLoaded', () => {
     restoreSidebarState();
     logAction('Monitoreo inicializado.');
     loadAllData();
-    loadLevelRuns(); // Load level runs from database
+    await loadLevels();
+    await loadLevelRuns(); // Load level runs from database
 });
 
 // Tab Navigation management
@@ -237,7 +238,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null) {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '') {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -247,12 +248,24 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const icon = document.getElementById('confirm-modal-icon');
         const btnAction = document.getElementById('btn-confirm-action');
         const btnCancel = document.getElementById('btn-confirm-cancel');
+        const inputEl = document.getElementById('confirm-modal-input');
 
         titleEl.textContent = title;
         msgEl.textContent = message;
 
         btnAction.className = 'btn btn-sm';
         btnCancel.textContent = cancelText || 'Cancelar';
+
+        if (inputEl) {
+            if (showInput) {
+                inputEl.style.display = 'block';
+                inputEl.placeholder = inputPlaceholder;
+                inputEl.value = inputDefaultValue;
+                setTimeout(() => inputEl.focus(), 50);
+            } else {
+                inputEl.style.display = 'none';
+            }
+        }
 
         if (type === 'danger') {
             btnAction.classList.add('btn-danger');
@@ -297,7 +310,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
         currentModalCleanup = cleanup;
 
-        btnAction.onclick = () => cleanup(true);
+        btnAction.onclick = () => cleanup(showInput ? (inputEl ? inputEl.value : '') : true);
         btnCancel.onclick = () => cleanup(false);
     });
 }
@@ -2405,37 +2418,42 @@ function initLevelFlowControls() {
     const inputNewLevel = document.getElementById('input-new-level');
     const selectLevelFlow = document.getElementById('select-level-flow');
     const btnClearHistory = document.getElementById('btn-clear-level-history');
+    const btnEditLevel = document.getElementById('btn-edit-level');
 
     if (btnAddLevel && inputNewLevel && selectLevelFlow) {
-        btnAddLevel.addEventListener('click', () => {
+        btnAddLevel.addEventListener('click', async () => {
             const val = inputNewLevel.value.trim();
             if (!val) {
                 showToast('Campo Vacío', 'Escriba un nombre para el nivel.', 'warning');
                 return;
             }
 
-            // Check if option already exists
-            let exists = false;
-            for (let i = 0; i < selectLevelFlow.options.length; i++) {
-                if (selectLevelFlow.options[i].value.toLowerCase() === val.toLowerCase()) {
-                    exists = true;
-                    selectLevelFlow.selectedIndex = i;
-                    break;
+            try {
+                const response = await fetch(`${API_BASE}/levels`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: val })
+                });
+                const result = await response.json();
+                if (response.ok && result.success) {
+                    showToast('Nivel Creado', `Se ha creado el nivel "${val}" en la base de datos.`, 'success');
+                    inputNewLevel.value = '';
+                    await loadLevels(val);
+                    triggerLevelSelectionConfirmation(val);
+                } else {
+                    if (result.errorCode === 'DUPLICATE_LEVEL') {
+                        showToast('Nivel Existente', `El nivel "${val}" ya existe. Seleccionándolo.`, 'warning');
+                        inputNewLevel.value = '';
+                        await loadLevels(val);
+                        triggerLevelSelectionConfirmation(val);
+                    } else {
+                        showToast('Error', result.message || 'No se pudo crear el nivel.', 'error');
+                    }
                 }
+            } catch (err) {
+                console.error("Error creating level:", err);
+                showToast('Error', 'No se pudo comunicar con el servidor para crear el nivel.', 'error');
             }
-
-            if (!exists) {
-                const opt = document.createElement('option');
-                opt.value = val;
-                opt.textContent = val;
-                selectLevelFlow.appendChild(opt);
-                selectLevelFlow.value = val;
-                showToast('Nivel Agregado', `Se ha agregado "${val}" como opción.`, 'success');
-            }
-
-            inputNewLevel.value = '';
-            // Trigger confirmation popup
-            triggerLevelSelectionConfirmation(val);
         });
     }
 
@@ -2444,6 +2462,65 @@ function initLevelFlowControls() {
             const val = e.target.value;
             if (val) {
                 triggerLevelSelectionConfirmation(val);
+            }
+        });
+    }
+
+    if (btnEditLevel && selectLevelFlow) {
+        btnEditLevel.addEventListener('click', async () => {
+            const selectedOpt = selectLevelFlow.options[selectLevelFlow.selectedIndex];
+            if (!selectedOpt || !selectedOpt.value) {
+                showToast('Selección Requerida', 'Seleccione un nivel para editar.', 'warning');
+                return;
+            }
+            const selectedVal = selectedOpt.value;
+            const selectedId = selectedOpt.getAttribute('data-id');
+
+            if (activeLevelRun && activeLevelRun.level === selectedVal) {
+                showToast('Nivel Activo', 'No se puede editar un nivel que está siendo procesado actualmente.', 'warning');
+                return;
+            }
+
+            const newName = await showConfirmModal(
+                'Editar Nombre del Nivel',
+                `Modificar el nombre para "${selectedVal}". Nota: Esto actualizará también todo el historial de este nivel.`,
+                'info',
+                'Guardar',
+                'Cancelar',
+                true,
+                'Nuevo nombre del nivel...',
+                selectedVal
+            );
+
+            if (newName !== false && newName !== null) {
+                const trimmedNewName = String(newName).trim();
+                if (!trimmedNewName) {
+                    showToast('Campo Vacío', 'El nombre del nivel no puede estar vacío.', 'warning');
+                    return;
+                }
+                if (trimmedNewName === selectedVal) {
+                    return; // No change
+                }
+
+                try {
+                    const response = await fetch(`${API_BASE}/levels/${selectedId}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: trimmedNewName })
+                    });
+                    const result = await response.json();
+                    if (response.ok && result.success) {
+                        showToast('Nivel Actualizado', `Nivel renombrado a "${trimmedNewName}".`, 'success');
+                        logAction(`Nivel renombrado de "${selectedVal}" a "${trimmedNewName}".`);
+                        await loadLevels(trimmedNewName);
+                        await loadLevelRuns();
+                    } else {
+                        showToast('Error', result.message || 'No se pudo renombrar el nivel.', 'error');
+                    }
+                } catch (err) {
+                    console.error("Error renaming level:", err);
+                    showToast('Error', 'No se pudo comunicar con el servidor.', 'error');
+                }
             }
         });
     }
@@ -2925,4 +3002,33 @@ function updateLevelRunsSortHeaders() {
             th.style.color = '';
         }
     });
+}
+
+async function loadLevels(selectedVal = null) {
+    try {
+        const response = await fetch(`${API_BASE}/levels`);
+        if (!response.ok) throw new Error('Levels API error');
+        const json = await response.json();
+        const levels = json.data || [];
+        const selectLevelFlow = document.getElementById('select-level-flow');
+        if (selectLevelFlow) {
+            // Keep only the first default option
+            selectLevelFlow.innerHTML = '<option value="" disabled selected>Seleccione un nivel...</option>';
+            levels.forEach(lvl => {
+                const opt = document.createElement('option');
+                opt.value = lvl.name;
+                opt.textContent = lvl.name;
+                opt.setAttribute('data-id', lvl.id);
+                selectLevelFlow.appendChild(opt);
+            });
+            if (selectedVal) {
+                selectLevelFlow.value = selectedVal;
+            } else if (activeLevelRun) {
+                selectLevelFlow.value = activeLevelRun.level;
+            }
+        }
+    } catch (error) {
+        console.error('Failed to load levels from database:', error);
+        showToast('Error de Carga', 'No se pudieron recuperar los niveles de la base de datos.', 'error');
+    }
 }
