@@ -259,17 +259,19 @@ function initControlListeners() {
     });
 
     // Force refresh
-    document.getElementById('btn-force-refresh').addEventListener('click', () => {
-        const btn = document.getElementById('btn-force-refresh');
-        btn.style.transform = 'rotate(360deg)';
-        btn.style.transition = 'transform 0.5s ease';
-        loadAllData().then(() => {
-            setTimeout(() => {
-                btn.style.transform = 'none';
-                btn.style.transition = 'none';
-            }, 500);
+    const btnForce = document.getElementById('btn-force-refresh');
+    if (btnForce) {
+        btnForce.addEventListener('click', () => {
+            btnForce.style.transform = 'rotate(360deg)';
+            btnForce.style.transition = 'transform 0.5s ease';
+            loadAllData().then(() => {
+                setTimeout(() => {
+                    btnForce.style.transform = 'none';
+                    btnForce.style.transition = 'none';
+                }, 500);
+            });
         });
-    });
+    }
 
     // Global reset
     document.getElementById('btn-global-reset').addEventListener('click', async () => {
@@ -284,7 +286,8 @@ function initControlListeners() {
                 .then(res => res.json())
                 .then(data => {
                     showToast('Métricas Reiniciadas', 'Todas las métricas y errores han sido eliminados.', 'success');
-                    logAction('Métricas y DLTs reseteadas globalmente.');
+                    actionLogs = [];
+                    logAction('Métricas y DLTs reseteadas globalmente (Consola limpia).');
                     lastTotalReceived = null;
                     expandedDltIds.clear();
                     selectedDltIds.clear();
@@ -431,7 +434,8 @@ function setupAutoRefresh() {
         refreshIntervalId = null;
     }
 
-    const secs = parseInt(document.getElementById('select-refresh-rate').value);
+    const selectEl = document.getElementById('select-refresh-rate');
+    const secs = selectEl ? parseInt(selectEl.value) : 5; // Default to 5 seconds if select dropdown is not present
     if (secs > 0) {
         refreshIntervalId = setInterval(loadAllData, secs * 1000);
     }
@@ -444,12 +448,16 @@ function initRefreshMechanism() {
     if (window.location.protocol === 'file:') {
         console.log("Running locally via file protocol. Falling back to polling.");
         setupAutoRefresh();
-        selectRefresh.addEventListener('change', setupAutoRefresh);
+        if (selectRefresh) {
+            selectRefresh.addEventListener('change', setupAutoRefresh);
+        }
     } else {
         console.log("Running on web server. Initiating SSE connection.");
         // Visually declare that SSE is active
-        selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
-        selectRefresh.disabled = true;
+        if (selectRefresh) {
+            selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
+            selectRefresh.disabled = true;
+        }
         connectSSE();
     }
 }
@@ -729,7 +737,7 @@ function logAction(message) {
     const now = new Date();
     const timeStr = now.toTimeString().split(' ')[0];
     actionLogs.unshift({ timestamp: timeStr, message });
-    if (actionLogs.length > 30) actionLogs.pop();
+    if (actionLogs.length > 100) actionLogs.pop();
     renderTerminalLogs();
 }
 
