@@ -8,6 +8,43 @@ const API_BASE = window.location.protocol === 'file:'
     : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
 
 
+// Throttling helper for high-frequency real-time calls (supports trailing edge execution)
+function throttle(func, limit) {
+    let throttling = false;
+    let pending = false;
+    let pendingArgs = null;
+    let pendingContext = null;
+
+    return function(...args) {
+        if (throttling) {
+            pending = true;
+            pendingArgs = args;
+            pendingContext = this;
+            return;
+        }
+
+        func.apply(this, args);
+        throttling = true;
+
+        const executePending = () => {
+            setTimeout(() => {
+                if (pending) {
+                    func.apply(pendingContext, pendingArgs);
+                    pending = false;
+                    pendingArgs = null;
+                    pendingContext = null;
+                    executePending();
+                } else {
+                    throttling = false;
+                }
+            }, limit);
+        };
+
+        executePending();
+    };
+}
+
+
 // Intercept global fetch to show loader overlay only for database reset request
 (function() {
     const originalFetch = window.fetch;
@@ -58,6 +95,16 @@ let topicsCurrentPage = 1;
 let topicsPageSize = 10;
 let topicsSortKey = 'topic';
 let topicsSortDir = 'asc';
+
+// Levels & processing runs state variables
+let levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
+let activeLevelRun = null;
+let activeLevelIntervalId = null;
+
+// Throttled API wrappers to prevent network flooding during high SSE throughput
+const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 1500);
+const throttledFetchTopics = throttle(fetchTopics, 1500);
+const throttledFetchDltList = throttle(fetchDltList, 1500);
 
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
@@ -144,13 +191,35 @@ function checkMetricIncrements() {
 
 // Initial loading sequence
 document.addEventListener('DOMContentLoaded', () => {
+    // Clean up any stale active runs from previous sessions
+    let modifiedRuns = false;
+    levelRuns.forEach(run => {
+        if (run.status === 'PROCESANDO') {
+            run.status = 'DESCONECTADO';
+            run.endTime = new Date().toISOString();
+            modifiedRuns = true;
+        }
+    });
+    if (modifiedRuns) {
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+    }
+
     lucide.createIcons();
     initTabNavigation();
     initControlListeners();
     initRefreshMechanism();
+    initLevelFlowControls(); // Initialize level flow selector and inputs
     restoreSidebarState();
     logAction('Monitoreo inicializado.');
     loadAllData();
+
+    // Show sidebar tab if there is history
+    if (levelRuns.length > 0) {
+        const sidebarTab = document.getElementById('menu-item-level-summary-container');
+        if (sidebarTab) {
+            sidebarTab.style.display = 'block';
+        }
+    }
 });
 
 // Tab Navigation management
@@ -452,13 +521,12 @@ function initRefreshMechanism() {
             selectRefresh.addEventListener('change', setupAutoRefresh);
         }
     } else {
-        console.log("Running on web server. Initiating SSE connection.");
-        // Visually declare that SSE is active
+        console.log("Running on web server. Ready to initiate SSE connection.");
         if (selectRefresh) {
             selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
             selectRefresh.disabled = true;
         }
-        connectSSE();
+        updateActivityStatus('disconnected');
     }
 }
 
@@ -521,8 +589,8 @@ function connectSSE() {
         logAction("Mensaje recibido: " + e.data);
         resetSseInactivityTimer();
         flashActivityStatus();
-        fetchGlobalMetrics();
-        fetchTopics();
+        throttledFetchGlobalMetrics();
+        throttledFetchTopics();
     });
 
     sseSource.addEventListener('success', (e) => {
@@ -530,8 +598,8 @@ function connectSSE() {
         logAction("Procesamiento exitoso: " + e.data);
         resetSseInactivityTimer();
         flashActivityStatus();
-        fetchGlobalMetrics();
-        fetchTopics();
+        throttledFetchGlobalMetrics();
+        throttledFetchTopics();
     });
 
     sseSource.addEventListener('dlt', (e) => {
@@ -539,9 +607,9 @@ function connectSSE() {
         logAction("Error DLT detectado: " + e.data);
         resetSseInactivityTimer();
         flashActivityStatus();
-        fetchGlobalMetrics();
-        fetchTopics();
-        fetchDltList();
+        throttledFetchGlobalMetrics();
+        throttledFetchTopics();
+        throttledFetchDltList();
     });
 
     sseSource.addEventListener('reprocess', (e) => {
@@ -549,9 +617,9 @@ function connectSSE() {
         logAction("Mensaje reprocesado: " + e.data);
         resetSseInactivityTimer();
         flashActivityStatus();
-        fetchGlobalMetrics();
-        fetchTopics();
-        fetchDltList();
+        throttledFetchGlobalMetrics();
+        throttledFetchTopics();
+        throttledFetchDltList();
     });
 
     sseSource.addEventListener('reset', (e) => {
@@ -559,9 +627,9 @@ function connectSSE() {
         logAction("Métricas del servidor reiniciadas.");
         resetSseInactivityTimer();
         flashActivityStatus();
-        fetchGlobalMetrics();
-        fetchTopics();
-        fetchDltList();
+        throttledFetchGlobalMetrics();
+        throttledFetchTopics();
+        throttledFetchDltList();
     });
 
     sseSource.addEventListener('heartbeat', (e) => {
@@ -694,9 +762,7 @@ function updateActivityStatus(state) {
                 if (btnReconnect) {
                     btnReconnect.addEventListener('click', (e) => {
                         e.preventDefault();
-                        logAction("Conexión en tiempo real iniciada manualmente.");
-                        connectSSE();
-                        loadAllData();
+                        handleManualReconnection();
                     });
                 }
             }, 10);
@@ -706,6 +772,35 @@ function updateActivityStatus(state) {
             trafficBadge.style.backgroundColor = 'rgba(59, 130, 246, 0.1)';
             trafficBadge.style.color = 'var(--primary)';
             trafficBadge.style.borderColor = 'rgba(59, 130, 246, 0.2)';
+        }
+        if (selectRefresh) {
+            selectRefresh.disabled = false;
+        }
+    } else if (state === 'disconnected') {
+        if (indicator) {
+            indicator.style.backgroundColor = 'var(--text-muted)';
+            indicator.style.boxShadow = 'none';
+            indicator.style.animation = 'none';
+        }
+        if (statusText) {
+            statusText.innerHTML = `DESCONECTADO <a href="#" id="btn-reconnect-sse" style="color: var(--primary); text-decoration: underline; margin-left: 6px; font-size: 0.75rem;">[Conectar]</a>`;
+            statusText.style.color = 'var(--text-muted)';
+            
+            setTimeout(() => {
+                const btnReconnect = document.getElementById('btn-reconnect-sse');
+                if (btnReconnect) {
+                    btnReconnect.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        handleManualReconnection();
+                    });
+                }
+            }, 10);
+        }
+        if (trafficBadge) {
+            trafficBadge.textContent = 'DESCONECTADO';
+            trafficBadge.style.backgroundColor = 'rgba(148, 163, 184, 0.1)';
+            trafficBadge.style.color = 'var(--text-muted)';
+            trafficBadge.style.borderColor = 'rgba(148, 163, 184, 0.2)';
         }
         if (selectRefresh) {
             selectRefresh.disabled = false;
@@ -931,6 +1026,11 @@ function disconnectSSE(logMessage) {
         sseSource = null;
     }
     
+    // Stop any active level run when disconnected
+    if (activeLevelRun) {
+        stopActiveLevelRun('DESCONECTADO');
+    }
+    
     // Clear all inactivity and countdown timers
     if (sseInactivityTimeoutId) {
         clearTimeout(sseInactivityTimeoutId);
@@ -960,7 +1060,7 @@ function disconnectSSE(logMessage) {
         logAction(logMessage);
     }
     
-    updateActivityStatus('finished');
+    updateActivityStatus('disconnected');
 }
 
 // Reset the 20-second inactivity timer and programmatically dismiss the modal if open
@@ -1003,57 +1103,124 @@ function triggerSseInactivityPrompt() {
     isShowingInactivityModal = true;
     
     let secondsLeft = 60;
-    const getMessageText = (sec) => 
-        `El sistema no ha recibido eventos en 20 segundos. ¿Deseas mantener la conexión activa o desconectarla? Se desconectará automáticamente en ${sec} segundos si no prosigues.`;
+    
+    // Check if we are processing a level block
+    if (activeLevelRun) {
+        const getMessageText = (sec) => 
+            `El sistema no ha detectado eventos en los últimos 20 segundos. ¿Ya terminó de procesar el bloque del nivel seleccionado (${activeLevelRun.versionName})? Se desconectará automáticamente en ${sec} segundos si no responde.`;
 
-    // Start interval to update message text dynamically every second
-    sseInactivityCountdownInterval = setInterval(() => {
-        secondsLeft--;
-        const messageEl = document.getElementById('confirm-modal-message');
-        if (messageEl) {
-            messageEl.textContent = getMessageText(secondsLeft);
-        }
-        if (secondsLeft <= 0) {
-            clearInterval(sseInactivityCountdownInterval);
-            sseInactivityCountdownInterval = null;
-        }
-    }, 1000);
+        sseInactivityCountdownInterval = setInterval(() => {
+            secondsLeft--;
+            const messageEl = document.getElementById('confirm-modal-message');
+            if (messageEl) {
+                messageEl.textContent = getMessageText(secondsLeft);
+            }
+            if (secondsLeft <= 0) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+        }, 1000);
 
-    // Start timeout for the 1-minute automatic disconnection
-    sseDisconnectCountdownTimeoutId = setTimeout(() => {
-        if (sseInactivityCountdownInterval) {
-            clearInterval(sseInactivityCountdownInterval);
-            sseInactivityCountdownInterval = null;
-        }
-        hideConfirmModalProgrammatically(false);
-        disconnectSSE("Monitoreo finalizado. SSE desconectado por inactividad (timeout de 1 minuto).");
-    }, 60000);
+        sseDisconnectCountdownTimeoutId = setTimeout(() => {
+            if (sseInactivityCountdownInterval) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+            hideConfirmModalProgrammatically(false);
+            
+            // Auto finish run & disconnect
+            const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
+            stopActiveLevelRun('COMPLETADO');
+            disconnectSSE(`Monitoreo finalizado. SSE desconectado tras 1 minuto de inactividad (${finishedRunName}).`);
+            
+            // Redirigir a pestaña de resumen
+            const summaryTab = document.getElementById('menu-item-level-summary');
+            if (summaryTab) summaryTab.click();
+        }, 60000);
 
-    showConfirmModal(
-        'Monitoreo Inactivo',
-        getMessageText(secondsLeft),
-        'warning',
-        'Proseguir',
-        'Desconectar'
-    ).then((confirmed) => {
-        // Clear interval and timeout since we got user response
-        if (sseInactivityCountdownInterval) {
-            clearInterval(sseInactivityCountdownInterval);
-            sseInactivityCountdownInterval = null;
-        }
-        if (sseDisconnectCountdownTimeoutId) {
-            clearTimeout(sseDisconnectCountdownTimeoutId);
-            sseDisconnectCountdownTimeoutId = null;
-        }
-        isShowingInactivityModal = false;
+        showConfirmModal(
+            'Procesamiento Inactivo',
+            getMessageText(secondsLeft),
+            'warning',
+            'Sí, ver resumen',
+            'No, mantener conectado'
+        ).then((confirmed) => {
+            if (sseInactivityCountdownInterval) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+            if (sseDisconnectCountdownTimeoutId) {
+                clearTimeout(sseDisconnectCountdownTimeoutId);
+                sseDisconnectCountdownTimeoutId = null;
+            }
+            isShowingInactivityModal = false;
 
-        if (confirmed) {
-            logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
-            resetSseInactivityTimer();
-        } else {
-            disconnectSSE("Monitoreo finalizado. SSE desconectado por el usuario.");
-        }
-    });
+            if (confirmed) {
+                // "Sí, ver resumen" clicked
+                const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
+                stopActiveLevelRun('COMPLETADO');
+                disconnectSSE(`Monitoreo finalizado por usuario. SSE desconectado (${finishedRunName}).`);
+                
+                // Redirigir a pestaña de resumen
+                const summaryTab = document.getElementById('menu-item-level-summary');
+                if (summaryTab) summaryTab.click();
+            } else {
+                // "No, mantener conectado" clicked
+                logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+                resetSseInactivityTimer();
+            }
+        });
+    } else {
+        // Fallback to original non-level prompt
+        const getMessageText = (sec) => 
+            `El sistema no ha recibido eventos en 20 segundos. ¿Deseas mantener la conexión activa o desconectarla? Se desconectará automáticamente en ${sec} segundos si no prosigues.`;
+
+        sseInactivityCountdownInterval = setInterval(() => {
+            secondsLeft--;
+            const messageEl = document.getElementById('confirm-modal-message');
+            if (messageEl) {
+                messageEl.textContent = getMessageText(secondsLeft);
+            }
+            if (secondsLeft <= 0) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+        }, 1000);
+
+        sseDisconnectCountdownTimeoutId = setTimeout(() => {
+            if (sseInactivityCountdownInterval) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+            hideConfirmModalProgrammatically(false);
+            disconnectSSE("Monitoreo finalizado. SSE desconectado por inactividad (timeout de 1 minuto).");
+        }, 60000);
+
+        showConfirmModal(
+            'Monitoreo Inactivo',
+            getMessageText(secondsLeft),
+            'warning',
+            'Proseguir',
+            'Desconectar'
+        ).then((confirmed) => {
+            if (sseInactivityCountdownInterval) {
+                clearInterval(sseInactivityCountdownInterval);
+                sseInactivityCountdownInterval = null;
+            }
+            if (sseDisconnectCountdownTimeoutId) {
+                clearTimeout(sseDisconnectCountdownTimeoutId);
+                sseDisconnectCountdownTimeoutId = null;
+            }
+            isShowingInactivityModal = false;
+
+            if (confirmed) {
+                logAction("Conexión en tiempo real mantenida activa a solicitud del usuario.");
+                resetSseInactivityTimer();
+            } else {
+                disconnectSSE("Monitoreo finalizado. SSE desconectado por el usuario.");
+            }
+        });
+    }
 }
 
 // Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
@@ -2143,4 +2310,332 @@ function debounce(func, wait) {
         clearTimeout(timeout);
         timeout = setTimeout(() => func.apply(this, args), wait);
     };
+}
+
+// Level selection and live processing helpers
+function initLevelFlowControls() {
+    const btnAddLevel = document.getElementById('btn-add-level');
+    const inputNewLevel = document.getElementById('input-new-level');
+    const selectLevelFlow = document.getElementById('select-level-flow');
+    const btnClearHistory = document.getElementById('btn-clear-level-history');
+
+    if (btnAddLevel && inputNewLevel && selectLevelFlow) {
+        btnAddLevel.addEventListener('click', () => {
+            const val = inputNewLevel.value.trim();
+            if (!val) {
+                showToast('Campo Vacío', 'Escriba un nombre para el nivel.', 'warning');
+                return;
+            }
+
+            // Check if option already exists
+            let exists = false;
+            for (let i = 0; i < selectLevelFlow.options.length; i++) {
+                if (selectLevelFlow.options[i].value.toLowerCase() === val.toLowerCase()) {
+                    exists = true;
+                    selectLevelFlow.selectedIndex = i;
+                    break;
+                }
+            }
+
+            if (!exists) {
+                const opt = document.createElement('option');
+                opt.value = val;
+                opt.textContent = val;
+                selectLevelFlow.appendChild(opt);
+                selectLevelFlow.value = val;
+                showToast('Nivel Agregado', `Se ha agregado "${val}" como opción.`, 'success');
+            }
+
+            inputNewLevel.value = '';
+            // Trigger confirmation popup
+            triggerLevelSelectionConfirmation(val);
+        });
+    }
+
+    if (selectLevelFlow) {
+        selectLevelFlow.addEventListener('change', (e) => {
+            const val = e.target.value;
+            if (val) {
+                triggerLevelSelectionConfirmation(val);
+            }
+        });
+    }
+
+    if (btnClearHistory) {
+        btnClearHistory.addEventListener('click', async () => {
+            const confirmed = await showConfirmModal(
+                'Limpiar Historial',
+                '¿Estás seguro de que deseas eliminar todo el historial de procesamiento por niveles?',
+                'danger'
+            );
+            if (confirmed) {
+                levelRuns = [];
+                localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+                const sidebarTab = document.getElementById('menu-item-level-summary-container');
+                if (sidebarTab) sidebarTab.style.display = 'none';
+                
+                // If we are currently viewing this tab, go back to dashboard
+                const activeTab = document.querySelector('.menu-item.active');
+                if (activeTab && activeTab.getAttribute('data-target') === 'view-level-summary') {
+                    const dashboardMenuItem = document.querySelector('.menu-item[data-target="view-dashboard"]');
+                    if (dashboardMenuItem) dashboardMenuItem.click();
+                }
+                
+                renderLevelSummaryTable();
+                showToast('Historial Limpiado', 'Se ha eliminado el historial por niveles.', 'success');
+            }
+        });
+    }
+
+    // Render initially
+    renderLevelSummaryTable();
+    updateLiveInfoPanel();
+}
+
+function triggerLevelSelectionConfirmation(levelName) {
+    // If they selected the currently active level, do nothing
+    if (activeLevelRun && activeLevelRun.level === levelName) {
+        return;
+    }
+
+    showConfirmModal(
+        'Confirmar Emisión de Datos',
+        `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`,
+        'info',
+        'Empezar',
+        'Cancelar'
+    ).then((confirmed) => {
+        if (confirmed) {
+            startLevelEmission(levelName);
+        } else {
+            // Restore select
+            const selectLevelFlow = document.getElementById('select-level-flow');
+            if (selectLevelFlow) {
+                selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
+            }
+            logAction("Emisión de datos cancelada por el usuario.");
+        }
+    });
+}
+
+function startLevelEmission(levelName) {
+    logAction(`Iniciando emisión de datos para ${levelName}...`);
+
+    // If there is an active level run already, stop it first
+    if (activeLevelRun) {
+        stopActiveLevelRun('DESCONECTADO');
+    }
+
+    // Calculate version name
+    const pastRuns = levelRuns.filter(r => r.level === levelName);
+    const versionName = pastRuns.length === 0 ? levelName : `${levelName} (Versión ${pastRuns.length + 1})`;
+
+    // Connect SSE
+    connectSSE();
+
+    // Create new run
+    const startTime = new Date();
+    activeLevelRun = {
+        id: Date.now(),
+        level: levelName,
+        versionName: versionName,
+        startTime: startTime.toISOString(),
+        endTime: null,
+        duration: 0,
+        status: 'PROCESANDO'
+    };
+
+    levelRuns.unshift(activeLevelRun);
+    localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+
+    // Show sidebar tab
+    const sidebarTab = document.getElementById('menu-item-level-summary-container');
+    if (sidebarTab) {
+        sidebarTab.style.display = 'block';
+    }
+
+    // Render tables and panels
+    renderLevelSummaryTable();
+    updateLiveInfoPanel();
+
+    // Start live duration counter
+    if (activeLevelIntervalId) clearInterval(activeLevelIntervalId);
+    activeLevelIntervalId = setInterval(() => {
+        if (activeLevelRun) {
+            const elapsed = Math.floor((Date.now() - startTime.getTime()) / 1000);
+            activeLevelRun.duration = elapsed;
+            
+            // Update live panel
+            const durationEl = document.getElementById('txt-live-duration');
+            if (durationEl) {
+                durationEl.textContent = formatDurationSecs(elapsed);
+            }
+            
+            // Update table cell in level summary if it is currently displayed
+            const tableRowDurationCell = document.getElementById(`duration-val-${activeLevelRun.id}`);
+            if (tableRowDurationCell) {
+                tableRowDurationCell.textContent = formatDurationSecs(elapsed);
+            }
+
+            // Sync with localStorage periodically
+            localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        }
+    }, 1000);
+
+    showToast('Emisión Iniciada', `Procesando: ${versionName}`, 'success');
+}
+
+function stopActiveLevelRun(finalStatus = 'COMPLETADO') {
+    if (activeLevelIntervalId) {
+        clearInterval(activeLevelIntervalId);
+        activeLevelIntervalId = null;
+    }
+
+    if (activeLevelRun) {
+        activeLevelRun.endTime = new Date().toISOString();
+        activeLevelRun.status = finalStatus;
+        
+        // Save state
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        
+        logAction(`Monitoreo finalizado para ${activeLevelRun.versionName}. Estado: ${finalStatus}`);
+        activeLevelRun = null;
+    }
+
+    updateLiveInfoPanel();
+    renderLevelSummaryTable();
+}
+
+function formatDurationSecs(seconds) {
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}m ${secs}s`;
+}
+
+function updateLiveInfoPanel() {
+    const liveInfoPanel = document.getElementById('selected-level-live-info');
+    const liveStatus = document.getElementById('txt-live-status');
+    const liveLevelName = document.getElementById('txt-live-level-name');
+    const liveStartTime = document.getElementById('txt-live-start-time');
+    const liveDuration = document.getElementById('txt-live-duration');
+
+    if (!liveInfoPanel) return;
+
+    if (activeLevelRun) {
+        liveInfoPanel.style.display = 'flex';
+        if (liveStatus) {
+            liveStatus.textContent = 'PROCESANDO';
+            liveStatus.className = 'live-info-val text-warning';
+        }
+        if (liveLevelName) liveLevelName.textContent = activeLevelRun.versionName;
+        if (liveStartTime) {
+            const date = new Date(activeLevelRun.startTime);
+            liveStartTime.textContent = date.toTimeString().split(' ')[0];
+        }
+        if (liveDuration) liveDuration.textContent = formatDurationSecs(activeLevelRun.duration);
+    } else {
+        // Show last level run status or just static
+        if (levelRuns.length > 0) {
+            const lastRun = levelRuns[0];
+            liveInfoPanel.style.display = 'flex';
+            if (liveStatus) {
+                liveStatus.textContent = lastRun.status;
+                if (lastRun.status === 'COMPLETADO') {
+                    liveStatus.className = 'live-info-val text-success';
+                } else {
+                    liveStatus.className = 'live-info-val text-muted';
+                }
+            }
+            if (liveLevelName) liveLevelName.textContent = lastRun.versionName;
+            if (liveStartTime) {
+                const date = new Date(lastRun.startTime);
+                liveStartTime.textContent = date.toTimeString().split(' ')[0];
+            }
+            if (liveDuration) liveDuration.textContent = formatDurationSecs(lastRun.duration);
+        } else {
+            liveInfoPanel.style.display = 'flex';
+            if (liveStatus) {
+                liveStatus.textContent = 'DESCONECTADO';
+                liveStatus.className = 'live-info-val text-muted';
+            }
+            if (liveLevelName) liveLevelName.textContent = '--';
+            if (liveStartTime) liveStartTime.textContent = '--:--:--';
+            if (liveDuration) liveDuration.textContent = '0s';
+        }
+    }
+}
+
+function renderLevelSummaryTable() {
+    const tbody = document.getElementById('tbody-level-summary');
+    if (!tbody) return;
+
+    tbody.innerHTML = '';
+
+    if (levelRuns.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5">
+                    <div class="empty-state">
+                        <i data-lucide="bar-chart-2" style="width: 48px; height: 48px;"></i>
+                        <p>No hay historial de procesamiento registrado.</p>
+                    </div>
+                </td>
+            </tr>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+    }
+
+    levelRuns.forEach(run => {
+        const tr = document.createElement('tr');
+        
+        const startText = formatDatetime(run.startTime);
+        const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
+        const durationText = formatDurationSecs(run.duration);
+        
+        let statusClass = 'badge-status-pending';
+        if (run.status === 'COMPLETADO') {
+            statusClass = 'badge-status-success';
+        } else if (run.status === 'PROCESANDO') {
+            statusClass = 'badge-status-inprogress';
+        } else {
+            statusClass = 'badge-status-failed'; // Disconnected / inactive
+        }
+
+        tr.innerHTML = `
+            <td style="font-weight: 600; color: white;">${run.versionName}</td>
+            <td>${startText}</td>
+            <td>${endText}</td>
+            <td id="duration-val-${run.id}">${durationText}</td>
+            <td>
+                <span class="badge-status ${statusClass}">
+                    ${run.status}
+                </span>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    if (window.lucide) lucide.createIcons();
+}
+
+function handleManualReconnection() {
+    const selectLevelFlow = document.getElementById('select-level-flow');
+    const selectedLevel = selectLevelFlow ? selectLevelFlow.value : '';
+    
+    if (!selectedLevel) {
+        showToast('Nivel Requerido', 'Por favor, seleccione un nivel o flujo de procesamiento antes de conectar.', 'warning');
+        if (selectLevelFlow) {
+            selectLevelFlow.focus();
+            selectLevelFlow.style.borderColor = 'var(--warning)';
+            setTimeout(() => {
+                selectLevelFlow.style.borderColor = '';
+            }, 3000);
+        }
+        return;
+    }
+
+    // Trigger confirmation popup
+    triggerLevelSelectionConfirmation(selectedLevel);
 }
