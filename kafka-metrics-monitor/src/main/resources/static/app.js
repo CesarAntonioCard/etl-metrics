@@ -108,6 +108,25 @@ const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
 const throttledFetchTopics = throttle(fetchTopics, 5000);
 const throttledFetchDltList = throttle(fetchDltList, 5000);
 
+// Throttled render functions to prevent browser freeze due to high-frequency SSE DOM rebuilding
+const throttledRenderDashboard = throttle(() => {
+    renderDashboardSummary();
+    renderMicroserviceHealthChecklist();
+    renderMicroservicesView();
+}, 3000);
+
+const throttledRenderTopics = throttle(() => {
+    renderTopicsTable();
+}, 3000);
+
+const throttledRenderDlt = throttle(() => {
+    populateDltDropdownFilters();
+    renderDltSummaryStats();
+    renderDltTable();
+    renderMicroserviceHealthChecklist();
+    renderMicroservicesView();
+}, 3000);
+
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
 let topicsAbortController = null;
@@ -610,9 +629,20 @@ function connectSSE() {
         resetSseInactivityTimer();
         flashActivityStatus();
         flashTrafficStatus();
-        incrementLocalMetric('received', e.data);
-        throttledFetchGlobalMetrics();
-        throttledFetchTopics();
+        try {
+            const data = JSON.parse(e.data);
+            if (data.global) {
+                globalMetricsData = data.global;
+                updateRealtimeCounters();
+                throttledRenderDashboard();
+            }
+            if (data.topics) {
+                topicsData = data.topics.topics || [];
+                throttledRenderTopics();
+            }
+        } catch (err) {
+            console.error("Error parsing received SSE data:", err);
+        }
     });
 
     sseSource.addEventListener('success', (e) => {
@@ -620,9 +650,20 @@ function connectSSE() {
         // Omit per-message logs from terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
-        incrementLocalMetric('success', e.data);
-        throttledFetchGlobalMetrics();
-        throttledFetchTopics();
+        try {
+            const data = JSON.parse(e.data);
+            if (data.global) {
+                globalMetricsData = data.global;
+                updateRealtimeCounters();
+                throttledRenderDashboard();
+            }
+            if (data.topics) {
+                topicsData = data.topics.topics || [];
+                throttledRenderTopics();
+            }
+        } catch (err) {
+            console.error("Error parsing success SSE data:", err);
+        }
     });
 
     sseSource.addEventListener('dlt', (e) => {
@@ -630,10 +671,24 @@ function connectSSE() {
         // Omit logging individual DLT errors to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
-        incrementLocalMetric('dlt', e.data);
-        throttledFetchGlobalMetrics();
-        throttledFetchTopics();
-        throttledFetchDltList();
+        try {
+            const data = JSON.parse(e.data);
+            if (data.global) {
+                globalMetricsData = data.global;
+                updateRealtimeCounters();
+                throttledRenderDashboard();
+            }
+            if (data.topics) {
+                topicsData = data.topics.topics || [];
+                throttledRenderTopics();
+            }
+            if (data.dlt) {
+                dltData = data.dlt;
+                throttledRenderDlt();
+            }
+        } catch (err) {
+            console.error("Error parsing dlt SSE data:", err);
+        }
     });
 
     sseSource.addEventListener('reprocess', (e) => {
@@ -641,9 +696,24 @@ function connectSSE() {
         // Omit logging individual reprocessed events to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
-        throttledFetchGlobalMetrics();
-        throttledFetchTopics();
-        throttledFetchDltList();
+        try {
+            const data = JSON.parse(e.data);
+            if (data.global) {
+                globalMetricsData = data.global;
+                updateRealtimeCounters();
+                throttledRenderDashboard();
+            }
+            if (data.topics) {
+                topicsData = data.topics.topics || [];
+                throttledRenderTopics();
+            }
+            if (data.dlt) {
+                dltData = data.dlt;
+                throttledRenderDlt();
+            }
+        } catch (err) {
+            console.error("Error parsing reprocess SSE data:", err);
+        }
     });
 
     sseSource.addEventListener('reset', (e) => {
@@ -652,22 +722,31 @@ function connectSSE() {
         resetSseInactivityTimer();
         flashActivityStatus();
         
-        // Reset local cache state
-        if (globalMetricsData) {
-            globalMetricsData.totalMsgReceived = 0;
-            globalMetricsData.totalMsgSuccessfully = 0;
-            globalMetricsData.totalMsgPendingProcessing = 0;
-            globalMetricsData.totalMsgDLQRemaining = 0;
-            globalMetricsData.totalMsgDLQ = 0;
-            globalMetricsData.totalTopicsDLQ = 0;
-            globalMetricsData.overallSuccessRate = 0.0;
-            globalMetricsData.microservices = [];
+        try {
+            const data = JSON.parse(e.data);
+            globalMetricsData = data.global || {
+                totalMsgReceived: 0,
+                totalMsgSuccessfully: 0,
+                totalMsgPendingProcessing: 0,
+                totalMsgDLQRemaining: 0,
+                totalMsgDLQ: 0,
+                totalTopicsDLQ: 0,
+                overallSuccessRate: 0.0,
+                microservices: []
+            };
+            topicsData = data.topics ? (data.topics.topics || []) : [];
+            dltData = data.dlt || [];
+            
+            renderDashboardSummary();
+            renderMicroserviceHealthChecklist();
+            renderMicroservicesView();
+            renderTopicsTable();
+            populateDltDropdownFilters();
+            renderDltSummaryStats();
+            renderDltTable();
+        } catch (err) {
+            console.error("Error parsing reset SSE data:", err);
         }
-        updateRealtimeCounters();
-        
-        throttledFetchGlobalMetrics();
-        throttledFetchTopics();
-        throttledFetchDltList();
     });
 
     sseSource.addEventListener('heartbeat', (e) => {

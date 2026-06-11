@@ -1,8 +1,11 @@
 package pe.ms4m.kafka.etl.metrics.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import pe.ms4m.kafka.etl.metrics.dto.*;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -15,6 +18,8 @@ public class SseService {
 
     private final List<SseEmitterWrapper> emitters = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, Set<Object>> pendingEvents = new ConcurrentHashMap<>();
+    private final MetricsQueryService metricsQueryService;
+    private final ObjectMapper objectMapper;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "sse-scheduler");
@@ -28,7 +33,9 @@ public class SseService {
         return thread;
     });
 
-    public SseService() {
+    public SseService(MetricsQueryService metricsQueryService, ObjectMapper objectMapper) {
+        this.metricsQueryService = metricsQueryService;
+        this.objectMapper = objectMapper;
         // Send a heartbeat event every 25 seconds to keep the connection alive
         scheduler.scheduleAtFixedRate(this::sendHeartbeat, 25, 25, TimeUnit.SECONDS);
         // Flush pending batched events every 500 milliseconds
@@ -82,49 +89,75 @@ public class SseService {
     }
 
     private void flushEvents() {
-        if (pendingEvents.isEmpty() || emitters.isEmpty()) {
-            return;
-        }
-
-        // Copy and clear current pending events under Lock
-        List<Map.Entry<String, Set<Object>>> entriesToFlush = new ArrayList<>();
-        for (Map.Entry<String, Set<Object>> entry : pendingEvents.entrySet()) {
-            Set<Object> dataset = entry.getValue();
-            if (dataset != null && !dataset.isEmpty()) {
-                Set<Object> copy;
-                synchronized (dataset) {
-                    copy = new HashSet<>(dataset);
-                    dataset.clear();
-                }
-                entriesToFlush.add(new AbstractMap.SimpleEntry<>(entry.getKey(), copy));
+        try {
+            if (pendingEvents.isEmpty() || emitters.isEmpty()) {
+                return;
             }
-        }
 
-        if (entriesToFlush.isEmpty()) {
-            return;
-        }
-
-        // Broadcast the batches to all emitters asynchronously
-        broadcastExecutor.submit(() -> {
-            List<SseEmitterWrapper> deadEmitters = new ArrayList<>();
-            for (SseEmitterWrapper wrapper : emitters) {
-                try {
-                    for (Map.Entry<String, Set<Object>> entry : entriesToFlush) {
-                        wrapper.send(SseEmitter.event()
-                                .name(entry.getKey())
-                                .data(entry.getValue()));
+            // Copy and clear current pending events under Lock
+            List<String> eventsToFlush = new ArrayList<>();
+            for (Map.Entry<String, Set<Object>> entry : pendingEvents.entrySet()) {
+                Set<Object> dataset = entry.getValue();
+                if (dataset != null && !dataset.isEmpty()) {
+                    synchronized (dataset) {
+                        dataset.clear();
                     }
-                } catch (Exception e) {
-                    log.debug("Error broadcasting batch to emitter, marking as dead", e);
-                    deadEmitters.add(wrapper);
+                    eventsToFlush.add(entry.getKey());
                 }
             }
 
-            if (!deadEmitters.isEmpty()) {
-                this.emitters.removeAll(deadEmitters);
-                log.debug("Removed {} dead SSE emitters. Remaining: {}", deadEmitters.size(), emitters.size());
+            if (eventsToFlush.isEmpty()) {
+                return;
             }
-        });
+
+            // Fetch DTOs once based on the event types present
+            boolean hasReceived = eventsToFlush.contains("received");
+            boolean hasSuccess = eventsToFlush.contains("success");
+            boolean hasDlt = eventsToFlush.contains("dlt");
+            boolean hasReprocess = eventsToFlush.contains("reprocess");
+            boolean hasReset = eventsToFlush.contains("reset");
+
+            final GlobalMetricsDTO globalMetrics = metricsQueryService.getGlobalMetrics();
+            final ResponseTopicsDTO topics = metricsQueryService.getAllTopics();
+            final List<DltStatusDTO> dltList = (hasDlt || hasReprocess || hasReset) 
+                    ? metricsQueryService.getDltErrors(null, null) 
+                    : null;
+
+            // Broadcast the batches to all emitters asynchronously
+            broadcastExecutor.submit(() -> {
+                List<SseEmitterWrapper> deadEmitters = new ArrayList<>();
+                for (SseEmitterWrapper wrapper : emitters) {
+                    try {
+                        for (String eventName : eventsToFlush) {
+                            Map<String, Object> payload = new HashMap<>();
+                            payload.put("global", globalMetrics);
+                            payload.put("topics", topics);
+                            if ("dlt".equals(eventName) || "reprocess".equals(eventName) || "reset".equals(eventName)) {
+                                payload.put("dlt", dltList);
+                            }
+                            
+                            // Manually serialize to JSON string to ensure JSR-310 dates are formatted correctly
+                            // and the client receives a reliable JSON payload.
+                            String jsonPayload = objectMapper.writeValueAsString(payload);
+                            
+                            wrapper.send(SseEmitter.event()
+                                    .name(eventName)
+                                    .data(jsonPayload));
+                        }
+                    } catch (Exception e) {
+                        log.debug("Error broadcasting batch to emitter, marking as dead", e);
+                        deadEmitters.add(wrapper);
+                    }
+                }
+
+                if (!deadEmitters.isEmpty()) {
+                    this.emitters.removeAll(deadEmitters);
+                    log.debug("Removed {} dead SSE emitters. Remaining: {}", deadEmitters.size(), emitters.size());
+                }
+            });
+        } catch (Exception e) {
+            log.error("Exception in SSE flushEvents: {}", e.getMessage(), e);
+        }
     }
 
     private void sendHeartbeat() {
