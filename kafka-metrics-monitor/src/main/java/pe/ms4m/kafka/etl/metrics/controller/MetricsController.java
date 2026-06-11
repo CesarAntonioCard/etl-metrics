@@ -21,6 +21,10 @@ import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
 import pe.ms4m.kafka.etl.metrics.service.MetricsQueryService;
 import pe.ms4m.kafka.etl.metrics.service.SseService;
+import pe.ms4m.kafka.etl.metrics.entity.LevelRunEntity;
+import pe.ms4m.kafka.etl.metrics.service.LevelRunsService;
+import pe.ms4m.kafka.etl.metrics.entity.LevelEntity;
+import pe.ms4m.kafka.etl.metrics.service.LevelService;
 
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +40,8 @@ public class MetricsController {
     private final MetricsQueryService metricsQueryService;
     private final DltReprocessService dltReprocessService;
     private final SseService sseService;
+    private final LevelRunsService levelRunsService;
+    private final LevelService levelService;
 
     @GetMapping(value = "/sse", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribeSse() {
@@ -281,6 +287,74 @@ public class MetricsController {
     @ResponseStatus(org.springframework.http.HttpStatus.OK)
     public void handleClientDisconnect(Exception ex) {
         log.info("SSE client disconnected voluntarily or connection was closed: {}", ex.getMessage());
+    }
+
+    @Operation(summary = "Get all level runs",
+            description = "Returns a list of all level runs history")
+    @GetMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<List<LevelRunEntity>>> getAllLevelRuns() {
+        List<LevelRunEntity> list = levelRunsService.getAllLevelRuns();
+        return ResponseEntity.ok(ApiDtoResponse.success(list));
+    }
+
+    @Operation(summary = "Save or update a level run",
+            description = "Creates a new level run or updates an existing one")
+    @PostMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<LevelRunEntity>> saveOrUpdateLevelRun(
+            @RequestBody LevelRunEntity levelRun) {
+        LevelRunEntity saved = levelRunsService.saveOrUpdateLevelRun(levelRun);
+        return ResponseEntity.ok(ApiDtoResponse.success(saved));
+    }
+
+    @Operation(summary = "Clear all level runs history",
+            description = "Deletes all level runs from the database")
+    @DeleteMapping("/level-runs")
+    public ResponseEntity<ApiDtoResponse<Void>> clearLevelRunsHistory() {
+        levelRunsService.clearHistory();
+        return ResponseEntity.ok(ApiDtoResponse.success(null, "Level runs history cleared successfully"));
+    }
+
+    @Operation(summary = "Delete a specific level run",
+            description = "Deletes a specific level run by its ID")
+    @DeleteMapping("/level-runs/{id}")
+    public ResponseEntity<ApiDtoResponse<Void>> deleteLevelRun(@PathVariable Long id) {
+        levelRunsService.deleteLevelRun(id);
+        return ResponseEntity.ok(ApiDtoResponse.success(null, "Level run deleted successfully"));
+    }
+
+    @Operation(summary = "Get all levels",
+            description = "Returns a list of all available levels")
+    @GetMapping("/levels")
+    public ResponseEntity<ApiDtoResponse<List<LevelEntity>>> getAllLevels() {
+        List<LevelEntity> list = levelService.getAllLevels();
+        return ResponseEntity.ok(ApiDtoResponse.success(list));
+    }
+
+    @Operation(summary = "Add a new level",
+            description = "Creates a new level in the database")
+    @PostMapping("/levels")
+    public ResponseEntity<ApiDtoResponse<LevelEntity>> addLevel(
+            @RequestBody LevelEntity level) {
+        try {
+            LevelEntity saved = levelService.addLevel(level.getName());
+            return ResponseEntity.ok(ApiDtoResponse.success(saved));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiDtoResponse.error(e.getMessage(), "DUPLICATE_LEVEL"));
+        }
+    }
+
+    @Operation(summary = "Edit a level name",
+            description = "Updates an existing level name and its uses in runs history")
+    @PutMapping("/levels/{id}")
+    public ResponseEntity<ApiDtoResponse<LevelEntity>> editLevel(
+            @PathVariable Long id,
+            @RequestBody LevelEntity level) {
+        try {
+            LevelEntity updated = levelService.editLevel(id, level.getName());
+            return ResponseEntity.ok(ApiDtoResponse.success(updated));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiDtoResponse.error(e.getMessage(), "INVALID_LEVEL_UPDATE"));
+        }
     }
 
 }

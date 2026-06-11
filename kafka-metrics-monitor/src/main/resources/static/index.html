@@ -47,6 +47,12 @@
                         <span>Consola DLT Errors</span>
                     </a>
                 </li>
+                <li id="menu-item-level-summary-container" style="display: none;">
+                    <a class="menu-item" data-target="view-level-summary" id="menu-item-level-summary">
+                        <i data-lucide="bar-chart-3"></i>
+                        <span>Resumen por Niveles</span>
+                    </a>
+                </li>
             </ul>
         </div>
         <div class="sidebar-footer">
@@ -82,6 +88,62 @@
 
             <!-- 1. DASHBOARD VIEW (Redesigned symmetric overview layout) -->
             <div id="view-dashboard" class="view-pane active">
+                
+                <!-- Level Selector and Live Status Panel -->
+                <div class="level-selector-container">
+                    <div class="level-selector-group">
+                        <label for="select-level-flow">
+                            <i data-lucide="play-circle" style="width: 18px; height: 18px; color: var(--primary);"></i>
+                            <span>Flujo por Nivel:</span>
+                        </label>
+                        <div class="select-wrapper-custom" style="display: flex; gap: 8px; align-items: center;">
+                            <select id="select-level-flow" class="select-custom">
+                                <option value="" disabled selected>Seleccione un nivel...</option>
+                            </select>
+                            <button id="btn-edit-level" class="btn btn-secondary btn-sm" type="button" title="Editar Nombre del Nivel Seleccionado" style="padding: 8px; border-radius: 8px;">
+                                <i data-lucide="edit" style="width: 14px; height: 14px;"></i>
+                            </button>
+                        </div>
+                        <div class="add-level-input-group">
+                            <input type="text" id="input-new-level" placeholder="Escribe nuevo nivel..." class="input-custom" />
+                            <button id="btn-add-level" class="btn btn-secondary btn-sm" type="button">
+                                <i data-lucide="plus" style="width: 14px; height: 14px;"></i>
+                                <span>Agregar</span>
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div id="selected-level-live-info" class="live-info-panel">
+                        <div class="live-info-item">
+                            <span class="live-info-label">ESTADO:</span>
+                            <span id="txt-live-status" class="live-info-val text-muted">DESCONECTADO</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">NIVEL:</span>
+                            <span id="txt-live-level-name" class="live-info-val text-primary">--</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">INICIO:</span>
+                            <span id="txt-live-start-time" class="live-info-val">--:--:--</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">DURACIÓN:</span>
+                            <span id="txt-live-duration" class="live-info-val text-warning">0s</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">RECIBIDOS:</span>
+                            <span id="txt-live-received" class="live-info-val text-primary">0</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">EXITOSOS:</span>
+                            <span id="txt-live-success" class="live-info-val text-success">0</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">DLT:</span>
+                            <span id="txt-live-dlt" class="live-info-val text-danger">0</span>
+                        </div>
+                    </div>
+                </div>
                 
                 <!-- Top: Balanced 2x2 Grid (Each card is 50% width / occupies 6 columns) -->
                 <div class="overview-grid">
@@ -306,6 +368,9 @@
                                     <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> CSV
                                 </button>
                             </div>
+                            <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered" onclick="exportFilteredDltErrors()" title="Exportar todos los errores actuales (según filtros) a CSV">
+                                <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar CSV
+                            </button>
                             <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
                                 <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar Todos los Pendientes
                             </button>
@@ -341,6 +406,50 @@
                 </div>
             </div>
 
+            <!-- 5. LEVEL SUMMARY VIEW -->
+            <div id="view-level-summary" class="view-pane">
+                <div class="table-card">
+                    <div class="table-controls" style="display: flex; justify-content: space-between; align-items: center;">
+                        <span style="font-size: 1rem; color: white; font-weight: 700;">Historial de Procesamiento por Niveles</span>
+                        <div class="table-controls-actions" style="display: flex; gap: 8px;">
+                            <button class="btn btn-success btn-sm" id="btn-export-all-levels" onclick="exportAllLevelRuns()" title="Exportar historial de todos los niveles a CSV">
+                                <i data-lucide="download" style="width: 14px; height: 14px; margin-right: 4px;"></i>
+                                <span>Exportar CSV</span>
+                            </button>
+                            <button class="btn btn-secondary btn-sm" id="btn-toggle-all-charts" onclick="toggleAllLevelRunCharts()" title="Expandir o contraer todos los gráficos">
+                                <i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i>
+                                <span id="lbl-toggle-all-charts">Expandir Gráficos</span>
+                            </button>
+                            <button class="btn btn-danger btn-sm" id="btn-clear-level-history">
+                                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+                                <span>Limpiar Historial</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th class="sortable" data-sort-key="versionName" style="cursor: pointer; user-select: none;">Nivel / Flujo <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="startTime" style="cursor: pointer; user-select: none;">Fecha y Hora de Inicio <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="endTime" style="cursor: pointer; user-select: none;">Hora de Término <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="duration" style="cursor: pointer; user-select: none;">Duración Total <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalReceived" style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalSuccess" style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalDlt" style="cursor: pointer; user-select: none;">DLTs <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="lastUpdated" style="cursor: pointer; user-select: none;">Última Actualización <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="status" style="cursor: pointer; user-select: none;">Estado <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-level-summary">
+                                <!-- Injected dynamically by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
         </div>
     </main>
 
@@ -357,9 +466,11 @@
                 <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1;">
                     <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
                     <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
+                    <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
                 </div>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">
+                <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel-extra" style="display: none;">Cancelar</button>
                 <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel">Cancelar</button>
                 <button class="btn btn-primary btn-sm" id="btn-confirm-action">Confirmar</button>
             </div>
