@@ -3434,7 +3434,7 @@ function updateRealtimeCounters() {
     if (totalSuccEl) totalSuccEl.textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
 
     const totalPendEl = document.getElementById('val-total-pending');
-    if (totalPendEl) totalPendEl.textContent = formatNum(globalMetricsData.totalMsgPendingProcessing);
+    if (totalPendEl) totalPendEl.textContent = formatNum(Math.max(0, globalMetricsData.totalMsgPendingProcessing || 0));
 
     const totalDltEl = document.getElementById('val-total-dlt');
     if (totalDltEl) totalDltEl.textContent = formatNum(globalMetricsData.totalMsgDLQRemaining);
