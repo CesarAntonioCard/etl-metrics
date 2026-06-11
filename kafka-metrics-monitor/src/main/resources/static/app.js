@@ -3341,15 +3341,21 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
                         <i data-lucide="info" style="width: 14px; height: 14px; margin-right: 6px; color: var(--primary);"></i>
                         <span>Resumen Detallado - Corrida #${runId}</span>
                     </div>
-                    <div class="level-run-chart-toggle-group">
-                        <button class="btn-chart-toggle ${mode === 'bar' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'bar')" title="Vista de Barras">
-                            <i data-lucide="bar-chart-3" style="width: 12px; height: 12px;"></i>
-                            <span>Barras</span>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <button class="btn-outline-success" onclick="exportSingleLevelRun(${runId})" title="Exportar resumen de esta corrida a CSV">
+                            <i data-lucide="download" style="width: 12px; height: 12px;"></i>
+                            <span>Exportar</span>
                         </button>
-                        <button class="btn-chart-toggle ${mode === 'circle' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'circle')" title="Vista Circular">
-                            <i data-lucide="pie-chart" style="width: 12px; height: 12px;"></i>
-                            <span>Circular</span>
-                        </button>
+                        <div class="level-run-chart-toggle-group">
+                            <button class="btn-chart-toggle ${mode === 'bar' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'bar')" title="Vista de Barras">
+                                <i data-lucide="bar-chart-3" style="width: 12px; height: 12px;"></i>
+                                <span>Barras</span>
+                            </button>
+                            <button class="btn-chart-toggle ${mode === 'circle' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'circle')" title="Vista Circular">
+                                <i data-lucide="pie-chart" style="width: 12px; height: 12px;"></i>
+                                <span>Circular</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -3865,3 +3871,147 @@ function clearLevelRunsLocalStorage() {
     }
     keysToRemove.forEach(key => localStorage.removeItem(key));
 }
+
+// Helpers for DLT errors filtering and export
+function getFilteredDltList() {
+    const searchQuery = document.getElementById('input-search-dlt')?.value.toLowerCase().trim() || '';
+    const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
+    const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
+    const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
+    const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
+
+    return dltData.filter(dlt => {
+        const matchesMs = !msFilter || dlt.microservice === msFilter;
+        const matchesTopic = !topicFilter || dlt.topic === topicFilter;
+        const matchesType = !typeFilter || dlt.errorType === typeFilter;
+        
+        let status = 'PENDING';
+        if (dlt.reprocessedSuccessfully) {
+            status = 'SUCCESS';
+        } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
+            status = 'IN_PROGRESS';
+        } else if (dlt.reprocessCount > 0) {
+            status = 'FAILED';
+        }
+        const matchesStatus = !statusFilter || status === statusFilter;
+
+        const searchStr = `${dlt.dltId} ${dlt.microservice || ''} ${dlt.topic || ''} ${dlt.controlSenseId || ''} ${dlt.errorMessage || ''} ${dlt.errorType || ''} ${dlt.originalValue || ''}`.toLowerCase();
+        const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
+
+        return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
+    });
+}
+
+window.exportFilteredDltErrors = function() {
+    const list = getFilteredDltList();
+    if (list.length === 0) {
+        showToast('Sin datos', 'No hay errores que exportar en la lista actual.', 'warning');
+        return;
+    }
+
+    let csvContent = '\uFEFF'; // UTF-8 BOM
+    csvContent += 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+    
+    list.forEach(item => {
+        const row = [
+            item.dltId,
+            `"${(item.microservice || '').replace(/"/g, '""')}"`,
+            `"${(item.topic || '').replace(/"/g, '""')}"`,
+            `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+            `"${(item.errorType || '').replace(/"/g, '""')}"`,
+            `"${(item.errorMessage || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
+            item.reprocessCount,
+            item.reprocessedSuccessfully,
+            `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
+            `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
+        ];
+        csvContent += row.join(',') + '\n';
+    });
+
+    downloadFile(csvContent, 'dlt_errors_filtered_export.csv', 'text/csv;charset=utf-8;');
+    showToast('Exportación Exitosa', `Se exportaron ${list.length} errores DLT a CSV.`, 'success');
+    logAction(`Exportados ${list.length} errores DLT filtrados a archivo CSV.`);
+};
+
+// Helpers for Level Summary runs export
+window.exportSingleLevelRun = function(runId) {
+    const run = levelRuns.find(r => r.id === runId);
+    if (!run) return;
+
+    let csvContent = '\uFEFF'; // UTF-8 BOM
+    csvContent += 'ID Corrida,Nivel / Flujo,Estado,Inicio,Término,Última Actualización,Duración Total (s),Mensajes Recibidos,Mensajes Exitosos,Mensajes DLTs,Porcentaje Éxito (%),Porcentaje DLT (%)\n';
+
+    const startText = formatDatetime(run.startTime);
+    const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
+    const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
+
+    const received = run.totalReceived || 0;
+    const success = run.totalSuccess || 0;
+    const dlt = run.totalDlt || 0;
+    const totalSum = received || 1;
+    const successPct = ((success / totalSum) * 100).toFixed(1);
+    const dltPct = ((dlt / totalSum) * 100).toFixed(1);
+
+    const row = [
+        run.id,
+        `"${run.versionName.replace(/"/g, '""')}"`,
+        `"${run.status.replace(/"/g, '""')}"`,
+        `"${startText}"`,
+        `"${endText}"`,
+        `"${lastUpdatedText}"`,
+        run.duration || 0,
+        received,
+        success,
+        dlt,
+        successPct,
+        dltPct
+    ];
+    csvContent += row.join(',') + '\n';
+
+    const sanitizedName = run.versionName.replace(/[^a-zA-Z0-9]/g, '_');
+    downloadFile(csvContent, `resumen_nivel_${sanitizedName}_run_${run.id}.csv`, 'text/csv;charset=utf-8;');
+    showToast('Exportación Exitosa', `Se exportó el resumen de "${run.versionName}".`, 'success');
+};
+
+window.exportAllLevelRuns = function() {
+    if (levelRuns.length === 0) {
+        showToast('Sin datos', 'No hay registros de niveles que exportar.', 'warning');
+        return;
+    }
+
+    let csvContent = '\uFEFF'; // UTF-8 BOM
+    csvContent += 'ID Corrida,Nivel / Flujo,Estado,Inicio,Término,Última Actualización,Duración Total (s),Mensajes Recibidos,Mensajes Exitosos,Mensajes DLTs,Porcentaje Éxito (%),Porcentaje DLT (%)\n';
+
+    levelRuns.forEach(run => {
+        const startText = formatDatetime(run.startTime);
+        const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
+        const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
+
+        const received = run.totalReceived || 0;
+        const success = run.totalSuccess || 0;
+        const dlt = run.totalDlt || 0;
+        const totalSum = received || 1;
+        const successPct = ((success / totalSum) * 100).toFixed(1);
+        const dltPct = ((dlt / totalSum) * 100).toFixed(1);
+
+        const row = [
+            run.id,
+            `"${run.versionName.replace(/"/g, '""')}"`,
+            `"${run.status.replace(/"/g, '""')}"`,
+            `"${startText}"`,
+            `"${endText}"`,
+            `"${lastUpdatedText}"`,
+            run.duration || 0,
+            received,
+            success,
+            dlt,
+            successPct,
+            dltPct
+        ];
+        csvContent += row.join(',') + '\n';
+    });
+
+    downloadFile(csvContent, 'resumen_procesamiento_niveles_todos.csv', 'text/csv;charset=utf-8;');
+    showToast('Exportación Exitosa', `Se han exportado ${levelRuns.length} registros de niveles.`, 'success');
+};
+

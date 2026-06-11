@@ -368,6 +368,9 @@
                                     <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> CSV
                                 </button>
                             </div>
+                            <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered" onclick="exportFilteredDltErrors()" title="Exportar todos los errores actuales (según filtros) a CSV">
+                                <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar CSV
+                            </button>
                             <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
                                 <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar Todos los Pendientes
                             </button>
@@ -409,6 +412,10 @@
                     <div class="table-controls" style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 1rem; color: white; font-weight: 700;">Historial de Procesamiento por Niveles</span>
                         <div class="table-controls-actions" style="display: flex; gap: 8px;">
+                            <button class="btn btn-success btn-sm" id="btn-export-all-levels" onclick="exportAllLevelRuns()" title="Exportar historial de todos los niveles a CSV">
+                                <i data-lucide="download" style="width: 14px; height: 14px; margin-right: 4px;"></i>
+                                <span>Exportar CSV</span>
+                            </button>
                             <button class="btn btn-secondary btn-sm" id="btn-toggle-all-charts" onclick="toggleAllLevelRunCharts()" title="Expandir o contraer todos los gráficos">
                                 <i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i>
                                 <span id="lbl-toggle-all-charts">Expandir Gráficos</span>

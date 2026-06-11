@@ -1880,3 +1880,24 @@ tr:hover td {
     text-align: right;
 }
 
+/* Outline Success Button styling for premium export buttons */
+.btn-outline-success {
+    padding: 4px 8px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 4px;
+    border: 1px solid var(--success);
+    background-color: transparent;
+    color: var(--success);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+.btn-outline-success:hover {
+    background-color: var(--success);
+    color: white;
+}
+
+
