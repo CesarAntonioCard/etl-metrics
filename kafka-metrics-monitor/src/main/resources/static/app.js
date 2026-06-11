@@ -113,11 +113,11 @@ const throttledRenderDashboard = throttle(() => {
     renderDashboardSummary();
     renderMicroserviceHealthChecklist();
     renderMicroservicesView();
-}, 3000);
+}, 800);
 
 const throttledRenderTopics = throttle(() => {
     renderTopicsTable();
-}, 3000);
+}, 800);
 
 const throttledRenderDlt = throttle(() => {
     populateDltDropdownFilters();
@@ -125,7 +125,7 @@ const throttledRenderDlt = throttle(() => {
     renderDltTable();
     renderMicroserviceHealthChecklist();
     renderMicroservicesView();
-}, 3000);
+}, 800);
 
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
@@ -2564,6 +2564,18 @@ function initLevelFlowControls() {
                 return;
             }
 
+            if (activeLevelRun && activeLevelRun.status === 'PROCESANDO') {
+                showConfirmModal(
+                    'Operación no Permitida',
+                    `Existe un nivel en proceso ("${activeLevelRun.versionName}"). Para agregar o cambiar a otro nivel, primero debes terminar o pausar la ejecución actual.`,
+                    'warning',
+                    'Aceptar',
+                    null,
+                    false
+                );
+                return;
+            }
+
             try {
                 const response = await fetch(`${API_BASE}/levels`, {
                     method: 'POST',
@@ -2575,13 +2587,11 @@ function initLevelFlowControls() {
                     showToast('Nivel Creado', `Se ha creado el nivel "${val}" en la base de datos.`, 'success');
                     inputNewLevel.value = '';
                     await loadLevels(val);
-                    triggerLevelSelectionConfirmation(val);
                 } else {
                     if (result.errorCode === 'DUPLICATE_LEVEL') {
                         showToast('Nivel Existente', `El nivel "${val}" ya existe. Seleccionándolo.`, 'warning');
                         inputNewLevel.value = '';
                         await loadLevels(val);
-                        triggerLevelSelectionConfirmation(val);
                     } else {
                         showToast('Error', result.message || 'No se pudo crear el nivel.', 'error');
                     }
@@ -2597,7 +2607,20 @@ function initLevelFlowControls() {
         selectLevelFlow.addEventListener('change', (e) => {
             const val = e.target.value;
             if (val) {
-                triggerLevelSelectionConfirmation(val);
+                if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && activeLevelRun.level !== val) {
+                    showConfirmModal(
+                        'Operación no Permitida',
+                        `Existe un nivel en proceso ("${activeLevelRun.versionName}"). Para comenzar con otro nivel, primero debes terminar o pausar la ejecución actual.`,
+                        'warning',
+                        'Aceptar',
+                        null,
+                        false
+                    );
+                    // Restore select to active level
+                    selectLevelFlow.value = activeLevelRun.level;
+                    return;
+                }
+                logAction(`Nivel "${val}" seleccionado. Presione "Conectar" para iniciar.`);
             }
         });
     }
@@ -2983,7 +3006,7 @@ function renderLevelSummaryTable() {
     if (levelRuns.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="6">
+                <td colspan="7">
                     <div class="empty-state">
                         <i data-lucide="bar-chart-2" style="width: 48px; height: 48px;"></i>
                         <p>No hay historial de procesamiento registrado.</p>
@@ -3046,12 +3069,81 @@ function renderLevelSummaryTable() {
                     ${run.status}
                 </span>
             </td>
+            <td>
+                <div class="btn-action-group">
+                    <button class="btn btn-danger btn-sm btn-icon-only btn-delete-run" onclick="deleteLevelRun(${run.id}, '${run.versionName}', this)" title="Eliminar registro">
+                        <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+                    </button>
+                </div>
+            </td>
         `;
         tbody.appendChild(tr);
     });
 
     if (window.lucide) lucide.createIcons();
 }
+
+window.deleteLevelRun = async function(runId, runName, btn) {
+    const confirmed = await showConfirmModal(
+        'Eliminar Registro',
+        `¿Estás seguro de que deseas eliminar el registro del nivel "${runName}"? Esta acción es irreversible.`,
+        'danger'
+    );
+
+    if (confirmed) {
+        toggleButtonLoading(btn, true);
+        try {
+            const response = await fetch(`${API_BASE}/level-runs/${runId}`, {
+                method: 'DELETE'
+            });
+            const result = await response.json();
+            
+            if (response.ok && result.success) {
+                showToast('Registro Eliminado', `Se ha eliminado el registro de "${runName}".`, 'success');
+                logAction(`Registro de nivel "${runName}" eliminado.`);
+                
+                // Remove from local list
+                levelRuns = levelRuns.filter(r => r.id !== runId);
+                localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+                localStorage.removeItem(`run_duration_${runId}`);
+                
+                // If the deleted run was the active run
+                if (activeLevelRun && activeLevelRun.id === runId) {
+                    if (activeLevelIntervalId) {
+                        clearInterval(activeLevelIntervalId);
+                        activeLevelIntervalId = null;
+                    }
+                    activeLevelRun = null;
+                    updateLiveInfoPanel();
+                }
+                
+                // Show/hide sidebar tab
+                const sidebarTab = document.getElementById('menu-item-level-summary-container');
+                if (sidebarTab) {
+                    sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
+                }
+                
+                // If no more level runs and currently on the summary tab, navigate back to dashboard
+                if (levelRuns.length === 0) {
+                    const activeTab = document.querySelector('.menu-item.active');
+                    if (activeTab && activeTab.getAttribute('data-target') === 'view-level-summary') {
+                        const dashboardMenuItem = document.querySelector('.menu-item[data-target="view-dashboard"]');
+                        if (dashboardMenuItem) dashboardMenuItem.click();
+                    }
+                }
+                
+                renderLevelSummaryTable();
+            } else {
+                showToast('Error', result.message || 'No se pudo eliminar el registro.', 'error');
+            }
+        } catch (err) {
+            console.error("Error deleting level run:", err);
+            showToast('Error', 'No se pudo conectar con el servidor para eliminar el registro.', 'error');
+        } finally {
+            toggleButtonLoading(btn, false);
+        }
+    }
+};
 
 function handleManualReconnection() {
     const selectLevelFlow = document.getElementById('select-level-flow');

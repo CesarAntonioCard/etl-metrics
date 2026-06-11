@@ -72,4 +72,13 @@ public class LevelRunsService {
             log.info("No stale level runs found.");
         }
     }
+
+    /**
+     * Delete a specific level run by ID.
+     */
+    @Transactional
+    public void deleteLevelRun(Long id) {
+        log.info("Deleting level run with id={}", id);
+        levelRunsRepository.deleteById(id);
+    }
 }

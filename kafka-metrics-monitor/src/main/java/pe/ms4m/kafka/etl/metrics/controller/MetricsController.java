@@ -314,6 +314,14 @@ public class MetricsController {
         return ResponseEntity.ok(ApiDtoResponse.success(null, "Level runs history cleared successfully"));
     }
 
+    @Operation(summary = "Delete a specific level run",
+            description = "Deletes a specific level run by its ID")
+    @DeleteMapping("/level-runs/{id}")
+    public ResponseEntity<ApiDtoResponse<Void>> deleteLevelRun(@PathVariable Long id) {
+        levelRunsService.deleteLevelRun(id);
+        return ResponseEntity.ok(ApiDtoResponse.success(null, "Level run deleted successfully"));
+    }
+
     @Operation(summary = "Get all levels",
             description = "Returns a list of all available levels")
     @GetMapping("/levels")
