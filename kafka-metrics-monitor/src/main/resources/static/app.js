@@ -272,7 +272,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '') {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null) {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -282,6 +282,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const icon = document.getElementById('confirm-modal-icon');
         const btnAction = document.getElementById('btn-confirm-action');
         const btnCancel = document.getElementById('btn-confirm-cancel');
+        const btnCancelExtra = document.getElementById('btn-confirm-cancel-extra');
         const inputEl = document.getElementById('confirm-modal-input');
 
         titleEl.textContent = title;
@@ -289,6 +290,15 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
         btnAction.className = 'btn btn-sm';
         btnCancel.textContent = cancelText || 'Cancelar';
+
+        if (btnCancelExtra) {
+            if (extraCancelText) {
+                btnCancelExtra.textContent = extraCancelText;
+                btnCancelExtra.style.display = 'block';
+            } else {
+                btnCancelExtra.style.display = 'none';
+            }
+        }
 
         if (inputEl) {
             if (showInput) {
@@ -338,6 +348,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
             btnAction.onclick = null;
             btnCancel.onclick = null;
+            if (btnCancelExtra) btnCancelExtra.onclick = null;
             currentModalCleanup = null;
             resolve(result);
         }
@@ -346,6 +357,9 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
         btnAction.onclick = () => cleanup(showInput ? (inputEl ? inputEl.value : '') : true);
         btnCancel.onclick = () => cleanup(false);
+        if (btnCancelExtra) {
+            btnCancelExtra.onclick = () => cleanup('cancel');
+        }
     });
 }
 
@@ -2536,6 +2550,13 @@ function initLevelFlowControls() {
     const btnEditLevel = document.getElementById('btn-edit-level');
 
     if (btnAddLevel && inputNewLevel && selectLevelFlow) {
+        inputNewLevel.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                btnAddLevel.click();
+            }
+        });
+
         btnAddLevel.addEventListener('click', async () => {
             const val = inputNewLevel.value.trim();
             if (!val) {
@@ -2713,6 +2734,9 @@ function startActiveLevelTimer() {
 
             // Sync with localStorage periodically
             localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+            
+            // Sync specific run duration to LocalStorage to prevent reload loss
+            localStorage.setItem(`run_duration_${activeLevelRun.id}`, activeLevelRun.duration);
         }
     }, 1000);
 }
@@ -2772,8 +2796,21 @@ function triggerLevelSelectionConfirmation(levelName) {
             `Se está seleccionando un nivel ya procesado: "${levelName}". ¿Deseas reabrir la última versión ("${pastRuns[0].versionName}") para continuar desde donde se quedó, o crear un nuevo bloque asociado al mismo?`,
             'warning',
             'Reabrir y Continuar',
-            'Crear Nuevo Bloque'
+            'Crear Nuevo Bloque',
+            false,
+            '',
+            '',
+            'Cancelar'
         ).then((confirmed) => {
+            if (confirmed === 'cancel') {
+                // Restore select
+                const selectLevelFlow = document.getElementById('select-level-flow');
+                if (selectLevelFlow) {
+                    selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
+                }
+                logAction("Selección de nivel cancelada.");
+                return;
+            }
             if (confirmed) {
                 reopenLevelRun(pastRuns[0]);
             } else {
@@ -3032,8 +3069,15 @@ function handleManualReconnection() {
         return;
     }
 
-    // Trigger confirmation popup
-    triggerLevelSelectionConfirmation(selectedLevel);
+    if (!activeLevelRun) {
+        // If there is no active run but a level is selected, initiate/reopen the run
+        triggerLevelSelectionConfirmation(selectedLevel);
+    } else {
+        // If there is already an active run in progress, just reconnect SSE
+        logAction("Conectando en tiempo real con el servidor para el nivel seleccionado...");
+        connectSSE();
+        loadAllData();
+    }
 }
 
 async function loadLevelRuns() {
@@ -3043,6 +3087,20 @@ async function loadLevelRuns() {
         const json = await response.json();
         levelRuns = json.data || [];
         
+        // Reconcile durations from localStorage
+        levelRuns.forEach(run => {
+            const localDur = localStorage.getItem(`run_duration_${run.id}`);
+            if (localDur) {
+                const parsedDur = parseInt(localDur);
+                if (!isNaN(parsedDur) && parsedDur > (run.duration || 0)) {
+                    run.duration = parsedDur;
+                    if (run.status === 'PROCESANDO') {
+                        saveLevelRunToDb(run);
+                    }
+                }
+            }
+        });
+
         // Show/hide sidebar tab based on level runs history
         const sidebarTab = document.getElementById('menu-item-level-summary-container');
         if (sidebarTab) {
@@ -3061,6 +3119,9 @@ async function loadLevelRuns() {
                 selectLevelFlow.value = activeLevelRun.level;
             }
             startActiveLevelTimer();
+            // Automatically connect SSE on load/refresh if there is an active processing run
+            console.log("Active level run found on page load. Connecting SSE automatically...");
+            connectSSE();
         }
         
         updateLiveInfoPanel();
@@ -3068,6 +3129,17 @@ async function loadLevelRuns() {
     } catch (error) {
         console.error('Failed to load level runs from database, falling back to LocalStorage:', error);
         levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
+        
+        // Reconcile durations from localStorage in fallback
+        levelRuns.forEach(run => {
+            const localDur = localStorage.getItem(`run_duration_${run.id}`);
+            if (localDur) {
+                const parsedDur = parseInt(localDur);
+                if (!isNaN(parsedDur) && parsedDur > (run.duration || 0)) {
+                    run.duration = parsedDur;
+                }
+            }
+        });
         
         const sidebarTab = document.getElementById('menu-item-level-summary-container');
         if (sidebarTab) {
@@ -3081,6 +3153,9 @@ async function loadLevelRuns() {
                 selectLevelFlow.value = activeLevelRun.level;
             }
             startActiveLevelTimer();
+            // Automatically connect SSE on load/refresh if there is an active processing run
+            console.log("Active level run found on page load (fallback). Connecting SSE automatically...");
+            connectSSE();
         }
         updateLiveInfoPanel();
         renderLevelSummaryTable();
