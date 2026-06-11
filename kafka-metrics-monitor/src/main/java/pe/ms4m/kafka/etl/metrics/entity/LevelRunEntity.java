@@ -37,4 +37,16 @@ public class LevelRunEntity {
 
     @Column(name = "last_updated", nullable = false)
     private LocalDateTime lastUpdated;
+
+    @Column(name = "total_received", nullable = false)
+    @Builder.Default
+    private Long totalReceived = 0L;
+
+    @Column(name = "total_success", nullable = false)
+    @Builder.Default
+    private Long totalSuccess = 0L;
+
+    @Column(name = "total_dlt", nullable = false)
+    @Builder.Default
+    private Long totalDlt = 0L;
 }

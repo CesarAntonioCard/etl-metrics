@@ -648,6 +648,7 @@ function connectSSE() {
             if (data.global) {
                 globalMetricsData = data.global;
                 updateRealtimeCounters();
+                updateActiveLevelRunMetrics();
                 throttledRenderDashboard();
             }
             if (data.topics) {
@@ -669,6 +670,7 @@ function connectSSE() {
             if (data.global) {
                 globalMetricsData = data.global;
                 updateRealtimeCounters();
+                updateActiveLevelRunMetrics();
                 throttledRenderDashboard();
             }
             if (data.topics) {
@@ -690,6 +692,7 @@ function connectSSE() {
             if (data.global) {
                 globalMetricsData = data.global;
                 updateRealtimeCounters();
+                updateActiveLevelRunMetrics();
                 throttledRenderDashboard();
             }
             if (data.topics) {
@@ -715,6 +718,7 @@ function connectSSE() {
             if (data.global) {
                 globalMetricsData = data.global;
                 updateRealtimeCounters();
+                updateActiveLevelRunMetrics();
                 throttledRenderDashboard();
             }
             if (data.topics) {
@@ -751,6 +755,7 @@ function connectSSE() {
             topicsData = data.topics ? (data.topics.topics || []) : [];
             dltData = data.dlt || [];
             
+            updateActiveLevelRunMetrics();
             renderDashboardSummary();
             renderMicroserviceHealthChecklist();
             renderMicroservicesView();
@@ -1084,6 +1089,7 @@ async function fetchGlobalMetrics() {
 
         // Update UI panels related to global metrics
         updateHeaderTimestamp();
+        updateActiveLevelRunMetrics();
         renderDashboardSummary();
         renderMicroserviceHealthChecklist();
         renderMicroservicesView();
@@ -2760,6 +2766,11 @@ function startActiveLevelTimer() {
             
             // Sync specific run duration to LocalStorage to prevent reload loss
             localStorage.setItem(`run_duration_${activeLevelRun.id}`, activeLevelRun.duration);
+
+            // Sync with database every 5 seconds for persistence
+            if (activeLevelRun.duration % 5 === 0) {
+                saveLevelRunToDb(activeLevelRun);
+            }
         }
     }, 1000);
 }
@@ -2782,6 +2793,11 @@ function reopenLevelRun(runToReopen) {
     activeLevelRun.endTime = null;
     activeLevelRun.pausedTime = null;
     activeLevelRun.lastUpdated = new Date().toISOString();
+
+    // Default missing metrics values to 0 for compatibility
+    activeLevelRun.totalReceived = activeLevelRun.totalReceived || 0;
+    activeLevelRun.totalSuccess = activeLevelRun.totalSuccess || 0;
+    activeLevelRun.totalDlt = activeLevelRun.totalDlt || 0;
 
     // Save state
     localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
@@ -2891,7 +2907,10 @@ function startLevelEmission(levelName) {
         endTime: null,
         duration: 0,
         status: 'PROCESANDO',
-        lastUpdated: startTime.toISOString()
+        lastUpdated: startTime.toISOString(),
+        totalReceived: globalMetricsData ? (globalMetricsData.totalMsgReceived || 0) : 0,
+        totalSuccess: globalMetricsData ? (globalMetricsData.totalMsgSuccessfully || 0) : 0,
+        totalDlt: globalMetricsData ? (globalMetricsData.totalMsgDLQRemaining || 0) : 0
     };
 
     levelRuns.unshift(activeLevelRun);
@@ -2950,6 +2969,9 @@ function updateLiveInfoPanel() {
     const liveLevelName = document.getElementById('txt-live-level-name');
     const liveStartTime = document.getElementById('txt-live-start-time');
     const liveDuration = document.getElementById('txt-live-duration');
+    const liveReceived = document.getElementById('txt-live-received');
+    const liveSuccess = document.getElementById('txt-live-success');
+    const liveDlt = document.getElementById('txt-live-dlt');
 
     if (!liveInfoPanel) return;
 
@@ -2965,6 +2987,9 @@ function updateLiveInfoPanel() {
             liveStartTime.textContent = date.toTimeString().split(' ')[0];
         }
         if (liveDuration) liveDuration.textContent = formatDurationSecs(activeLevelRun.duration);
+        if (liveReceived) liveReceived.textContent = formatNum(activeLevelRun.totalReceived || 0);
+        if (liveSuccess) liveSuccess.textContent = formatNum(activeLevelRun.totalSuccess || 0);
+        if (liveDlt) liveDlt.textContent = formatNum(activeLevelRun.totalDlt || 0);
     } else {
         // Show last level run status or just static
         if (levelRuns.length > 0) {
@@ -2984,6 +3009,9 @@ function updateLiveInfoPanel() {
                 liveStartTime.textContent = date.toTimeString().split(' ')[0];
             }
             if (liveDuration) liveDuration.textContent = formatDurationSecs(lastRun.duration);
+            if (liveReceived) liveReceived.textContent = formatNum(lastRun.totalReceived || 0);
+            if (liveSuccess) liveSuccess.textContent = formatNum(lastRun.totalSuccess || 0);
+            if (liveDlt) liveDlt.textContent = formatNum(lastRun.totalDlt || 0);
         } else {
             liveInfoPanel.style.display = 'flex';
             if (liveStatus) {
@@ -2993,6 +3021,9 @@ function updateLiveInfoPanel() {
             if (liveLevelName) liveLevelName.textContent = '--';
             if (liveStartTime) liveStartTime.textContent = '--:--:--';
             if (liveDuration) liveDuration.textContent = '0s';
+            if (liveReceived) liveReceived.textContent = '0';
+            if (liveSuccess) liveSuccess.textContent = '0';
+            if (liveDlt) liveDlt.textContent = '0';
         }
     }
 }
@@ -3006,7 +3037,7 @@ function renderLevelSummaryTable() {
     if (levelRuns.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7">
+                <td colspan="10">
                     <div class="empty-state">
                         <i data-lucide="bar-chart-2" style="width: 48px; height: 48px;"></i>
                         <p>No hay historial de procesamiento registrado.</p>
@@ -3035,7 +3066,7 @@ function renderLevelSummaryTable() {
             return 0;
         }
 
-        // Handle numeric comparison (duration, id)
+        // Handle numeric comparison (duration, id, totalReceived, totalSuccess, totalDlt)
         valA = valA || 0;
         valB = valB || 0;
         return levelRunsSortDir === 'asc' ? valA - valB : valB - valA;
@@ -3048,6 +3079,10 @@ function renderLevelSummaryTable() {
         const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
         const durationText = formatDurationSecs(run.duration);
         const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
+
+        const receivedText = formatNum(run.totalReceived || 0);
+        const successText = formatNum(run.totalSuccess || 0);
+        const dltText = formatNum(run.totalDlt || 0);
         
         let statusClass = 'badge-status-failed'; // default fallback
         if (run.status === 'COMPLETADO') {
@@ -3063,6 +3098,9 @@ function renderLevelSummaryTable() {
             <td>${startText}</td>
             <td>${endText}</td>
             <td id="duration-val-${run.id}">${durationText}</td>
+            <td id="received-val-${run.id}">${receivedText}</td>
+            <td id="success-val-${run.id}">${successText}</td>
+            <td id="dlt-val-${run.id}">${dltText}</td>
             <td>${lastUpdatedText}</td>
             <td>
                 <span class="badge-status ${statusClass}">
@@ -3106,6 +3144,9 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                 levelRuns = levelRuns.filter(r => r.id !== runId);
                 localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
                 localStorage.removeItem(`run_duration_${runId}`);
+                localStorage.removeItem(`run_received_${runId}`);
+                localStorage.removeItem(`run_success_${runId}`);
+                localStorage.removeItem(`run_dlt_${runId}`);
                 
                 // If the deleted run was the active run
                 if (activeLevelRun && activeLevelRun.id === runId) {
@@ -3179,7 +3220,7 @@ async function loadLevelRuns() {
         const json = await response.json();
         levelRuns = json.data || [];
         
-        // Reconcile durations from localStorage
+        // Reconcile durations and metrics from localStorage
         levelRuns.forEach(run => {
             const localDur = localStorage.getItem(`run_duration_${run.id}`);
             if (localDur) {
@@ -3191,6 +3232,12 @@ async function loadLevelRuns() {
                     }
                 }
             }
+            const localRec = localStorage.getItem(`run_received_${run.id}`);
+            const localSucc = localStorage.getItem(`run_success_${run.id}`);
+            const localDlt = localStorage.getItem(`run_dlt_${run.id}`);
+            if (localRec) run.totalReceived = parseInt(localRec) || run.totalReceived || 0;
+            if (localSucc) run.totalSuccess = parseInt(localSucc) || run.totalSuccess || 0;
+            if (localDlt) run.totalDlt = parseInt(localDlt) || run.totalDlt || 0;
         });
 
         // Show/hide sidebar tab based on level runs history
@@ -3222,7 +3269,7 @@ async function loadLevelRuns() {
         console.error('Failed to load level runs from database, falling back to LocalStorage:', error);
         levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
         
-        // Reconcile durations from localStorage in fallback
+        // Reconcile durations and metrics from localStorage in fallback
         levelRuns.forEach(run => {
             const localDur = localStorage.getItem(`run_duration_${run.id}`);
             if (localDur) {
@@ -3231,6 +3278,12 @@ async function loadLevelRuns() {
                     run.duration = parsedDur;
                 }
             }
+            const localRec = localStorage.getItem(`run_received_${run.id}`);
+            const localSucc = localStorage.getItem(`run_success_${run.id}`);
+            const localDlt = localStorage.getItem(`run_dlt_${run.id}`);
+            if (localRec) run.totalReceived = parseInt(localRec) || run.totalReceived || 0;
+            if (localSucc) run.totalSuccess = parseInt(localSucc) || run.totalSuccess || 0;
+            if (localDlt) run.totalDlt = parseInt(localDlt) || run.totalDlt || 0;
         });
         
         const sidebarTab = document.getElementById('menu-item-level-summary-container');
@@ -3367,6 +3420,7 @@ function incrementLocalMetric(type, microservice) {
 
     // Instantly update basic counters on screen
     updateRealtimeCounters();
+    updateActiveLevelRunMetrics();
 }
 
 function updateRealtimeCounters() {
@@ -3422,5 +3476,31 @@ function updateRealtimeCounters() {
             dltSubtext.textContent = 'Cero errores DLT pendientes.';
             dltSubtext.style.color = 'var(--success)';
         }
+    }
+}
+
+function updateActiveLevelRunMetrics() {
+    if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && globalMetricsData) {
+        activeLevelRun.totalReceived = globalMetricsData.totalMsgReceived || 0;
+        activeLevelRun.totalSuccess = globalMetricsData.totalMsgSuccessfully || 0;
+        activeLevelRun.totalDlt = globalMetricsData.totalMsgDLQRemaining || 0;
+        activeLevelRun.lastUpdated = new Date().toISOString();
+
+        // Save to local storage
+        localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+        localStorage.setItem(`run_received_${activeLevelRun.id}`, activeLevelRun.totalReceived);
+        localStorage.setItem(`run_success_${activeLevelRun.id}`, activeLevelRun.totalSuccess);
+        localStorage.setItem(`run_dlt_${activeLevelRun.id}`, activeLevelRun.totalDlt);
+        
+        // Update UI
+        updateLiveInfoPanel();
+        
+        // Also update table cells directly if table row exists in level summary view
+        const receivedCell = document.getElementById(`received-val-${activeLevelRun.id}`);
+        if (receivedCell) receivedCell.textContent = formatNum(activeLevelRun.totalReceived);
+        const successCell = document.getElementById(`success-val-${activeLevelRun.id}`);
+        if (successCell) successCell.textContent = formatNum(activeLevelRun.totalSuccess);
+        const dltCell = document.getElementById(`dlt-val-${activeLevelRun.id}`);
+        if (dltCell) dltCell.textContent = formatNum(activeLevelRun.totalDlt);
     }
 }
