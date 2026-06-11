@@ -104,6 +104,7 @@ let levelRunsSortKey = 'lastUpdated';
 let levelRunsSortDir = 'desc';
 let expandedLevelRunIds = new Set();
 let levelRunChartModes = {}; // e.g. { runId: 'bar' | 'circle' }
+let lastLevelTimerTick = null;
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
 const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
@@ -288,7 +289,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const inputEl = document.getElementById('confirm-modal-input');
 
         titleEl.textContent = title;
-        msgEl.textContent = message;
+        msgEl.innerHTML = message;
 
         btnAction.className = 'btn btn-sm';
         btnCancel.textContent = cancelText || 'Cancelar';
@@ -563,13 +564,11 @@ function initRefreshMechanism() {
     const selectRefresh = document.getElementById('select-refresh-rate');
     
     if (window.location.protocol === 'file:') {
-        console.log("Running locally via file protocol. Falling back to polling.");
         setupAutoRefresh();
         if (selectRefresh) {
             selectRefresh.addEventListener('change', setupAutoRefresh);
         }
     } else {
-        console.log("Running on web server. Ready to initiate SSE connection.");
         if (selectRefresh) {
             selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
             selectRefresh.disabled = true;
@@ -617,11 +616,9 @@ function connectSSE() {
     }
 
     const sseUrl = `${API_BASE}/sse`;
-    console.log("Connecting to SSE at:", sseUrl);
     sseSource = new EventSource(sseUrl);
 
     sseSource.onopen = () => {
-        console.log("SSE connection opened successfully.");
         logAction("Conexión en tiempo real abierta con éxito.");
         updateActivityStatus('active');
         updateTrafficBadgeStatus('active');
@@ -635,13 +632,11 @@ function connectSSE() {
     };
 
     sseSource.addEventListener('connect', (e) => {
-        console.log("SSE Connection established:", e.data);
         logAction("Conexión establecida con el servidor.");
         resetSseInactivityTimer();
     });
 
     sseSource.addEventListener('received', (e) => {
-        console.log("SSE event received: RECEIVED", e.data);
         // Omit per-message logs from terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
@@ -664,7 +659,6 @@ function connectSSE() {
     });
 
     sseSource.addEventListener('success', (e) => {
-        console.log("SSE event received: SUCCESS", e.data);
         // Omit per-message logs from terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
@@ -686,7 +680,6 @@ function connectSSE() {
     });
 
     sseSource.addEventListener('dlt', (e) => {
-        console.log("SSE event received: DLT", e.data);
         // Omit logging individual DLT errors to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
@@ -712,7 +705,6 @@ function connectSSE() {
     });
 
     sseSource.addEventListener('reprocess', (e) => {
-        console.log("SSE event received: REPROCESS", e.data);
         // Omit logging individual reprocessed events to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
@@ -738,7 +730,6 @@ function connectSSE() {
     });
 
     sseSource.addEventListener('reset', (e) => {
-        console.log("SSE event received: RESET", e.data);
         logAction("Métricas del servidor reiniciadas.");
         resetSseInactivityTimer();
         flashActivityStatus();
@@ -1037,6 +1028,11 @@ function updateActivityStatus(state) {
         if (selectActions) {
             selectActions.addEventListener('change', (e) => {
                 const action = e.target.value;
+                if (!action) return;
+                
+                // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
+                selectActions.value = '';
+
                 if (action === 'connect') {
                     handleManualReconnection();
                 } else if (action === 'pause') {
@@ -2573,10 +2569,10 @@ function initLevelFlowControls() {
                 return;
             }
 
-            if (activeLevelRun && activeLevelRun.status === 'PROCESANDO') {
+            if (activeLevelRun && (activeLevelRun.status === 'PROCESANDO' || activeLevelRun.status === 'PAUSADO')) {
                 showConfirmModal(
                     'Operación no Permitida',
-                    `Existe un nivel en proceso ("${activeLevelRun.versionName}"). Para agregar o cambiar a otro nivel, primero debes terminar o pausar la ejecución actual.`,
+                    `Existe un nivel activo en proceso o pausa ("${activeLevelRun.versionName}"). Para agregar o cambiar a otro nivel, primero debes terminar la ejecución actual.`,
                     'warning',
                     'Aceptar',
                     null,
@@ -2616,10 +2612,10 @@ function initLevelFlowControls() {
         selectLevelFlow.addEventListener('change', (e) => {
             const val = e.target.value;
             if (val) {
-                if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && activeLevelRun.level !== val) {
+                if (activeLevelRun && (activeLevelRun.status === 'PROCESANDO' || activeLevelRun.status === 'PAUSADO') && activeLevelRun.level !== val) {
                     showConfirmModal(
                         'Operación no Permitida',
-                        `Existe un nivel en proceso ("${activeLevelRun.versionName}"). Para comenzar con otro nivel, primero debes terminar o pausar la ejecución actual.`,
+                        `Existe un nivel activo en proceso o pausa ("${activeLevelRun.versionName}"). Para comenzar con otro nivel, primero debes terminar la ejecución actual.`,
                         'warning',
                         'Aceptar',
                         null,
@@ -2746,33 +2742,49 @@ function initLevelFlowControls() {
 
 function startActiveLevelTimer() {
     if (activeLevelIntervalId) clearInterval(activeLevelIntervalId);
+    lastLevelTimerTick = Date.now();
     activeLevelIntervalId = setInterval(() => {
         if (activeLevelRun && activeLevelRun.status === 'PROCESANDO') {
-            activeLevelRun.duration = (activeLevelRun.duration || 0) + 1;
-            activeLevelRun.lastUpdated = new Date().toISOString();
-            const elapsed = activeLevelRun.duration;
-            
-            // Update live panel
-            const durationEl = document.getElementById('txt-live-duration');
-            if (durationEl) {
-                durationEl.textContent = formatDurationSecs(elapsed);
-            }
-            
-            // Update table cell in level summary if it is currently displayed
-            const tableRowDurationCell = document.getElementById(`duration-val-${activeLevelRun.id}`);
-            if (tableRowDurationCell) {
-                tableRowDurationCell.textContent = formatDurationSecs(elapsed);
-            }
+            const now = Date.now();
+            const elapsedMs = now - lastLevelTimerTick;
+            const deltaSecs = Math.floor(elapsedMs / 1000);
 
-            // Sync with localStorage periodically
-            localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
-            
-            // Sync specific run duration to LocalStorage to prevent reload loss
-            localStorage.setItem(`run_duration_${activeLevelRun.id}`, activeLevelRun.duration);
+            if (deltaSecs >= 1) {
+                activeLevelRun.duration = (activeLevelRun.duration || 0) + deltaSecs;
+                lastLevelTimerTick += deltaSecs * 1000;
+                activeLevelRun.lastUpdated = new Date().toISOString();
+                const elapsed = activeLevelRun.duration;
+                
+                // Update live panel
+                const durationEl = document.getElementById('txt-live-duration');
+                if (durationEl) {
+                    durationEl.textContent = formatDurationSecs(elapsed);
+                }
+                
+                // Update table cell in level summary if it is currently displayed
+                const tableRowDurationCell = document.getElementById(`duration-val-${activeLevelRun.id}`);
+                if (tableRowDurationCell) {
+                    tableRowDurationCell.textContent = formatDurationSecs(elapsed);
+                }
 
-            // Sync with database every 5 seconds for persistence
-            if (activeLevelRun.duration % 5 === 0) {
-                saveLevelRunToDb(activeLevelRun);
+                // Update details chart row in real-time if it is expanded
+                if (expandedLevelRunIds.has(activeLevelRun.id)) {
+                    const masterRow = document.getElementById(`level-run-row-${activeLevelRun.id}`);
+                    if (masterRow) {
+                        renderLevelRunDetailsRow(activeLevelRun.id, masterRow);
+                    }
+                }
+
+                // Sync with localStorage periodically
+                localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+                
+                // Sync specific run duration to LocalStorage to prevent reload loss
+                localStorage.setItem(`run_duration_${activeLevelRun.id}`, activeLevelRun.duration);
+
+                // Sync with database every 5 seconds for persistence
+                if (activeLevelRun.duration % 5 === 0) {
+                    saveLevelRunToDb(activeLevelRun);
+                }
             }
         }
     }, 1000);
@@ -2845,11 +2857,6 @@ function triggerLevelSelectionConfirmation(levelName) {
             'Cancelar'
         ).then((confirmed) => {
             if (confirmed === 'cancel') {
-                // Restore select
-                const selectLevelFlow = document.getElementById('select-level-flow');
-                if (selectLevelFlow) {
-                    selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
-                }
                 logAction("Selección de nivel cancelada.");
                 return;
             }
@@ -2860,9 +2867,22 @@ function triggerLevelSelectionConfirmation(levelName) {
             }
         });
     } else {
+        let confirmMessage = `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`;
+        
+        const hasExistingData = globalMetricsData && (
+            (globalMetricsData.totalMsgReceived || 0) > 0 ||
+            (globalMetricsData.totalMsgSuccessfully || 0) > 0 ||
+            (globalMetricsData.totalMsgDLQRemaining || 0) > 0 ||
+            (globalMetricsData.totalMsgDLQ || 0) > 0
+        );
+
+        if (hasExistingData) {
+            confirmMessage += `<br><br><strong style="color: var(--danger);">⚠️ ADVERTENCIA:</strong> Se detectaron métricas previas activas en la consola (Mensajes Recibidos: ${formatNum(globalMetricsData.totalMsgReceived || 0)}). Se recomienda realizar un <strong>Reset</strong> antes de iniciar el nuevo nivel para evitar que los porcentajes y contadores se distorsionen.`;
+        }
+
         showConfirmModal(
             'Confirmar Emisión de Datos',
-            `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`,
+            confirmMessage,
             'info',
             'Empezar',
             'Cancelar'
@@ -2870,11 +2890,6 @@ function triggerLevelSelectionConfirmation(levelName) {
             if (confirmed) {
                 startLevelEmission(levelName);
             } else {
-                // Restore select
-                const selectLevelFlow = document.getElementById('select-level-flow');
-                if (selectLevelFlow) {
-                    selectLevelFlow.value = activeLevelRun ? activeLevelRun.level : '';
-                }
                 logAction("Emisión de datos cancelada por el usuario.");
             }
         });
@@ -3603,7 +3618,6 @@ async function loadLevelRuns() {
             }
             startActiveLevelTimer();
             // Automatically connect SSE on load/refresh if there is an active processing run
-            console.log("Active level run found on page load. Connecting SSE automatically...");
             connectSSE();
         }
         
@@ -3643,7 +3657,6 @@ async function loadLevelRuns() {
             }
             startActiveLevelTimer();
             // Automatically connect SSE on load/refresh if there is an active processing run
-            console.log("Active level run found on page load (fallback). Connecting SSE automatically...");
             connectSSE();
         }
         updateLiveInfoPanel();
@@ -3660,7 +3673,6 @@ async function saveLevelRunToDb(run) {
             body: JSON.stringify(run)
         });
         if (!response.ok) throw new Error('Save level run API error');
-        console.log("Level run successfully synced to database:", run.versionName);
     } catch (error) {
         console.error('Failed to save level run to database:', error);
     }
