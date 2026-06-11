@@ -104,9 +104,9 @@ let levelRunsSortKey = 'lastUpdated';
 let levelRunsSortDir = 'desc';
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
-const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 1500);
-const throttledFetchTopics = throttle(fetchTopics, 1500);
-const throttledFetchDltList = throttle(fetchDltList, 1500);
+const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
+const throttledFetchTopics = throttle(fetchTopics, 5000);
+const throttledFetchDltList = throttle(fetchDltList, 5000);
 
 // AbortControllers to manage in-flight requests
 let globalMetricsAbortController = null;
@@ -226,6 +226,21 @@ function initTabNavigation() {
 
             const tabText = item.querySelector('span').textContent;
             pageViewTitle.textContent = tabText;
+
+            // Render views on demand to improve interface responsiveness
+            if (targetId === 'view-dashboard') {
+                renderDashboardSummary();
+                renderMicroserviceHealthChecklist();
+            } else if (targetId === 'view-microservices') {
+                renderMicroservicesView();
+            } else if (targetId === 'view-topics') {
+                renderTopicsTable();
+            } else if (targetId === 'view-dlt') {
+                renderDltSummaryStats();
+                renderDltTable();
+            } else if (targetId === 'view-level-summary') {
+                renderLevelSummaryTable();
+            }
         });
     });
 }
@@ -591,28 +606,31 @@ function connectSSE() {
 
     sseSource.addEventListener('received', (e) => {
         console.log("SSE event received: RECEIVED", e.data);
-        logAction("Mensaje recibido: " + e.data);
+        // Omit per-message logs from terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
         flashTrafficStatus();
+        incrementLocalMetric('received', e.data);
         throttledFetchGlobalMetrics();
         throttledFetchTopics();
     });
 
     sseSource.addEventListener('success', (e) => {
         console.log("SSE event received: SUCCESS", e.data);
-        logAction("Procesamiento exitoso: " + e.data);
+        // Omit per-message logs from terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
+        incrementLocalMetric('success', e.data);
         throttledFetchGlobalMetrics();
         throttledFetchTopics();
     });
 
     sseSource.addEventListener('dlt', (e) => {
         console.log("SSE event received: DLT", e.data);
-        logAction("Error DLT detectado: " + e.data);
+        // Omit logging individual DLT errors to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
+        incrementLocalMetric('dlt', e.data);
         throttledFetchGlobalMetrics();
         throttledFetchTopics();
         throttledFetchDltList();
@@ -620,7 +638,7 @@ function connectSSE() {
 
     sseSource.addEventListener('reprocess', (e) => {
         console.log("SSE event received: REPROCESS", e.data);
-        logAction("Mensaje reprocesado: " + e.data);
+        // Omit logging individual reprocessed events to the terminal to prevent DOM overload
         resetSseInactivityTimer();
         flashActivityStatus();
         throttledFetchGlobalMetrics();
@@ -633,6 +651,20 @@ function connectSSE() {
         logAction("Métricas del servidor reiniciadas.");
         resetSseInactivityTimer();
         flashActivityStatus();
+        
+        // Reset local cache state
+        if (globalMetricsData) {
+            globalMetricsData.totalMsgReceived = 0;
+            globalMetricsData.totalMsgSuccessfully = 0;
+            globalMetricsData.totalMsgPendingProcessing = 0;
+            globalMetricsData.totalMsgDLQRemaining = 0;
+            globalMetricsData.totalMsgDLQ = 0;
+            globalMetricsData.totalTopicsDLQ = 0;
+            globalMetricsData.overallSuccessRate = 0.0;
+            globalMetricsData.microservices = [];
+        }
+        updateRealtimeCounters();
+        
         throttledFetchGlobalMetrics();
         throttledFetchTopics();
         throttledFetchDltList();
@@ -926,21 +958,25 @@ function logAction(message) {
     const timeStr = now.toTimeString().split(' ')[0];
     actionLogs.unshift({ timestamp: timeStr, message });
     if (actionLogs.length > 100) actionLogs.pop();
-    renderTerminalLogs();
+    throttledRenderTerminalLogs();
 }
 
 function renderTerminalLogs() {
     const container = document.getElementById('container-terminal-logs');
     if (!container) return;
-    container.innerHTML = '';
+    
+    let htmlContent = '';
     actionLogs.forEach(log => {
-        container.innerHTML += `
+        htmlContent += `
             <div class="terminal-line">
                 <span class="timestamp">[${log.timestamp}]</span>${escapeHtml(log.message)}
             </div>
         `;
     });
+    container.innerHTML = htmlContent;
 }
+
+const throttledRenderTerminalLogs = throttle(renderTerminalLogs, 1000);
 
 // Granular Fetch Functions
 async function fetchGlobalMetrics() {
@@ -3030,5 +3066,115 @@ async function loadLevels(selectedVal = null) {
     } catch (error) {
         console.error('Failed to load levels from database:', error);
         showToast('Error de Carga', 'No se pudieron recuperar los niveles de la base de datos.', 'error');
+    }
+}
+
+function incrementLocalMetric(type, microservice) {
+    if (!globalMetricsData) return;
+
+    // Ensure microservices list exists
+    if (!globalMetricsData.microservices) {
+        globalMetricsData.microservices = [];
+    }
+
+    // Find or create microservice entry in local state
+    let ms = globalMetricsData.microservices.find(m => m.ms === microservice);
+    if (!ms) {
+        ms = {
+            ms: microservice,
+            msgReceived: 0,
+            msgSuccess: 0,
+            msgPending: 0,
+            msgDLQRemaining: 0,
+            successRate: 0.0
+        };
+        globalMetricsData.microservices.push(ms);
+    }
+
+    if (type === 'received') {
+        globalMetricsData.totalMsgReceived = (globalMetricsData.totalMsgReceived || 0) + 1;
+        globalMetricsData.totalMsgPendingProcessing = (globalMetricsData.totalMsgPendingProcessing || 0) + 1;
+        ms.msgReceived++;
+        ms.msgPending++;
+    } else if (type === 'success') {
+        globalMetricsData.totalMsgSuccessfully = (globalMetricsData.totalMsgSuccessfully || 0) + 1;
+        globalMetricsData.totalMsgPendingProcessing = Math.max(0, (globalMetricsData.totalMsgPendingProcessing || 0) - 1);
+        ms.msgSuccess++;
+        ms.msgPending = Math.max(0, ms.msgPending - 1);
+    } else if (type === 'dlt') {
+        globalMetricsData.totalMsgDLQRemaining = (globalMetricsData.totalMsgDLQRemaining || 0) + 1;
+        globalMetricsData.totalMsgDLQ = (globalMetricsData.totalMsgDLQ || 0) + 1;
+        globalMetricsData.totalMsgPendingProcessing = Math.max(0, (globalMetricsData.totalMsgPendingProcessing || 0) - 1);
+        ms.msgDLQRemaining++;
+        ms.msgPending = Math.max(0, ms.msgPending - 1);
+    }
+
+    // Recalculate success rates
+    if (ms.msgReceived > 0) {
+        ms.successRate = (ms.msgSuccess * 100.0) / ms.msgReceived;
+    } else {
+        ms.successRate = 0.0;
+    }
+
+    const totalRec = globalMetricsData.totalMsgReceived || 1;
+    globalMetricsData.overallSuccessRate = ((globalMetricsData.totalMsgSuccessfully || 0) * 100.0) / totalRec;
+
+    // Instantly update basic counters on screen
+    updateRealtimeCounters();
+}
+
+function updateRealtimeCounters() {
+    if (!globalMetricsData) return;
+
+    // Fast text updates to avoid rebuilding the DOM
+    const totalRecEl = document.getElementById('val-total-received');
+    if (totalRecEl) totalRecEl.textContent = formatNum(globalMetricsData.totalMsgReceived);
+
+    const totalSuccEl = document.getElementById('val-total-success');
+    if (totalSuccEl) totalSuccEl.textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
+
+    const totalPendEl = document.getElementById('val-total-pending');
+    if (totalPendEl) totalPendEl.textContent = formatNum(globalMetricsData.totalMsgPendingProcessing);
+
+    const totalDltEl = document.getElementById('val-total-dlt');
+    if (totalDltEl) totalDltEl.textContent = formatNum(globalMetricsData.totalMsgDLQRemaining);
+
+    const dltReprocessedEl = document.getElementById('val-dlt-reprocessed');
+    if (dltReprocessedEl) {
+        const dltReprocessed = globalMetricsData.totalMsgReprocessedSuccessfully || 0;
+        dltReprocessedEl.textContent = `${formatNum(dltReprocessed)} rep.`;
+    }
+
+    const successRate = globalMetricsData.overallSuccessRate || 0;
+    const badgeEl = document.getElementById('lbl-success-percent-badge');
+    if (badgeEl) badgeEl.textContent = `${successRate.toFixed(1)}%`;
+
+    const subtextEl = document.getElementById('lbl-success-percent');
+    if (subtextEl) subtextEl.textContent = `${successRate.toFixed(2)}% del tráfico total procesado con éxito.`;
+
+    const pbSuccess = document.getElementById('pb-success-rate');
+    if (pbSuccess) pbSuccess.style.width = `${successRate}%`;
+
+    const totalRec = globalMetricsData.totalMsgReceived || 1;
+    const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
+    const pendingPercent = Math.min((pendingVal * 100) / totalRec, 100);
+    const pbPending = document.getElementById('pb-pending-rate');
+    if (pbPending) pbPending.style.width = `${pendingPercent}%`;
+
+    const dltRemaining = globalMetricsData.totalMsgDLQRemaining || 0;
+    const dltTotal = globalMetricsData.totalMsgDLQ || 0;
+    const dltPercent = dltTotal > 0 ? Math.min((dltRemaining * 100) / dltTotal, 100) : 0;
+    const pbDlt = document.getElementById('pb-dlt-rate');
+    if (pbDlt) pbDlt.style.width = `${dltPercent}%`;
+
+    const dltSubtext = document.getElementById('lbl-dlt-subtext');
+    if (dltSubtext) {
+        if (dltRemaining > 0) {
+            dltSubtext.textContent = `${dltRemaining} errores DLT restantes.`;
+            dltSubtext.style.color = 'var(--danger)';
+        } else {
+            dltSubtext.textContent = 'Cero errores DLT pendientes.';
+            dltSubtext.style.color = 'var(--success)';
+        }
     }
 }
