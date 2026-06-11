@@ -102,6 +102,8 @@ let activeLevelRun = null;
 let activeLevelIntervalId = null;
 let levelRunsSortKey = 'lastUpdated';
 let levelRunsSortDir = 'desc';
+let expandedLevelRunIds = new Set();
+let levelRunChartModes = {}; // e.g. { runId: 'bar' | 'circle' }
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
 const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
@@ -405,6 +407,7 @@ function initControlListeners() {
                     lastTotalReceived = null;
                     expandedDltIds.clear();
                     selectedDltIds.clear();
+                    clearLevelRunsLocalStorage();
                     loadAllData();
                 })
                 .catch(err => {
@@ -2704,7 +2707,7 @@ function initLevelFlowControls() {
                     console.error("Failed to delete history on server:", err);
                 }
                 levelRuns = [];
-                localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
+                clearLevelRunsLocalStorage();
                 const sidebarTab = document.getElementById('menu-item-level-summary-container');
                 if (sidebarTab) sidebarTab.style.display = 'none';
                 
@@ -3093,6 +3096,13 @@ function renderLevelSummaryTable() {
             statusClass = 'badge-status-paused';
         }
 
+        // ID of row
+        tr.id = `level-run-row-${run.id}`;
+
+        const isExpanded = expandedLevelRunIds.has(run.id);
+        const chartIcon = isExpanded ? 'chevron-up' : 'pie-chart';
+        const chartBtnClass = isExpanded ? 'btn-secondary' : 'btn-primary';
+
         tr.innerHTML = `
             <td style="font-weight: 600; color: white;">${run.versionName}</td>
             <td>${startText}</td>
@@ -3109,6 +3119,9 @@ function renderLevelSummaryTable() {
             </td>
             <td>
                 <div class="btn-action-group">
+                    <button class="btn ${chartBtnClass} btn-sm btn-icon-only btn-toggle-run-chart" onclick="toggleLevelRunChart(${run.id}, this)" title="Ver resumen visual">
+                        <i data-lucide="${chartIcon}" style="width: 14px; height: 14px;"></i>
+                    </button>
                     <button class="btn btn-danger btn-sm btn-icon-only btn-delete-run" onclick="deleteLevelRun(${run.id}, '${run.versionName}', this)" title="Eliminar registro">
                         <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
                     </button>
@@ -3116,10 +3129,335 @@ function renderLevelSummaryTable() {
             </td>
         `;
         tbody.appendChild(tr);
+
+        // If it is in the expanded set, render the details row immediately
+        if (isExpanded) {
+            renderLevelRunDetailsRow(run.id, tr);
+        }
     });
+
+    // Sync state of top toggle all button
+    const btnToggleAll = document.getElementById('btn-toggle-all-charts');
+    const lblToggleAll = document.getElementById('lbl-toggle-all-charts');
+    if (btnToggleAll && lblToggleAll) {
+        const allExpanded = levelRuns.length > 0 && levelRuns.every(run => expandedLevelRunIds.has(run.id));
+        if (allExpanded) {
+            btnToggleAll.innerHTML = `<i data-lucide="minimize-2" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Contraer Gráficos</span>`;
+        } else {
+            btnToggleAll.innerHTML = `<i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Expandir Gráficos</span>`;
+        }
+    }
 
     if (window.lucide) lucide.createIcons();
 }
+
+window.toggleLevelRunChart = function(runId, button) {
+    const masterRow = document.getElementById(`level-run-row-${runId}`);
+    let detailsRow = document.getElementById(`level-run-details-row-${runId}`);
+
+    if (detailsRow) {
+        detailsRow.remove();
+        masterRow.classList.remove('expanded-row-details');
+        expandedLevelRunIds.delete(runId);
+        if (button) {
+            button.className = 'btn btn-primary btn-sm btn-icon-only btn-toggle-run-chart';
+            button.innerHTML = '<i data-lucide="pie-chart" style="width: 14px; height: 14px;"></i>';
+        }
+    } else {
+        expandedLevelRunIds.add(runId);
+        masterRow.classList.add('expanded-row-details');
+        if (button) {
+            button.className = 'btn btn-secondary btn-sm btn-icon-only btn-toggle-run-chart';
+            button.innerHTML = '<i data-lucide="chevron-up" style="width: 14px; height: 14px;"></i>';
+        }
+        renderLevelRunDetailsRow(runId, masterRow);
+    }
+    
+    // Sync top toggle button label & icon
+    const btnToggleAll = document.getElementById('btn-toggle-all-charts');
+    const lblToggleAll = document.getElementById('lbl-toggle-all-charts');
+    if (btnToggleAll && lblToggleAll) {
+        const allExpanded = levelRuns.length > 0 && levelRuns.every(run => expandedLevelRunIds.has(run.id));
+        if (allExpanded) {
+            btnToggleAll.innerHTML = `<i data-lucide="minimize-2" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Contraer Gráficos</span>`;
+        } else {
+            btnToggleAll.innerHTML = `<i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Expandir Gráficos</span>`;
+        }
+    }
+    if (window.lucide) lucide.createIcons();
+};
+
+window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
+    const run = levelRuns.find(item => item.id === runId);
+    if (!run) return;
+
+    let detailsRow = document.getElementById(`level-run-details-row-${runId}`);
+    const isNew = !detailsRow;
+    
+    if (isNew) {
+        detailsRow = document.createElement('tr');
+        detailsRow.id = `level-run-details-row-${runId}`;
+        detailsRow.className = 'level-run-details-row';
+    }
+
+    const mode = levelRunChartModes[runId] || 'bar';
+    
+    const startText = formatDatetime(run.startTime);
+    const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
+    const durationText = formatDurationSecs(run.duration);
+    const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
+    
+    let statusClass = 'badge-status-failed';
+    if (run.status === 'COMPLETADO') {
+        statusClass = 'badge-status-success';
+    } else if (run.status === 'PROCESANDO') {
+        statusClass = 'badge-status-inprogress';
+    } else if (run.status === 'PAUSADO') {
+        statusClass = 'badge-status-paused';
+    }
+
+    const received = run.totalReceived || 0;
+    const success = run.totalSuccess || 0;
+    const dlt = run.totalDlt || 0;
+    const pending = Math.max(0, received - (success + dlt));
+
+    const totalSum = received || 1;
+    const successPct = ((success / totalSum) * 100).toFixed(1);
+    const dltPct = ((dlt / totalSum) * 100).toFixed(1);
+    const pendingPct = ((pending / totalSum) * 100).toFixed(1);
+
+    const receivedText = formatNum(received);
+    const successText = formatNum(success);
+    const dltText = formatNum(dlt);
+    const pendingText = formatNum(pending);
+
+    let visualContent = '';
+    if (mode === 'bar') {
+        visualContent = `
+            <div class="bar-chart-visualizer">
+                <div class="chart-bar-row">
+                    <div class="chart-bar-info">
+                        <span class="chart-bar-label"><i data-lucide="mail" style="width: 14px; height: 14px; margin-right: 6px; color: var(--primary);"></i>Total Recibidos</span>
+                        <span class="chart-bar-value">${receivedText}</span>
+                    </div>
+                    <div class="chart-bar-track">
+                        <div class="chart-bar-fill primary" style="width: 100%"></div>
+                    </div>
+                </div>
+                
+                <div class="chart-bar-row">
+                    <div class="chart-bar-info">
+                        <span class="chart-bar-label"><i data-lucide="check-circle" style="width: 14px; height: 14px; margin-right: 6px; color: var(--success);"></i>Exitosos</span>
+                        <span class="chart-bar-value">${successText} <small class="text-muted">(${successPct}%)</small></span>
+                    </div>
+                    <div class="chart-bar-track">
+                        <div class="chart-bar-fill success" style="width: ${successPct}%"></div>
+                    </div>
+                </div>
+
+                <div class="chart-bar-row">
+                    <div class="chart-bar-info">
+                        <span class="chart-bar-label"><i data-lucide="alert-triangle" style="width: 14px; height: 14px; margin-right: 6px; color: var(--danger);"></i>DLTs (Fallas)</span>
+                        <span class="chart-bar-value">${dltText} <small class="text-muted">(${dltPct}%)</small></span>
+                    </div>
+                    <div class="chart-bar-track">
+                        <div class="chart-bar-fill danger" style="width: ${dltPct}%"></div>
+                    </div>
+                </div>
+
+                <div class="chart-bar-row">
+                    <div class="chart-bar-info">
+                        <span class="chart-bar-label"><i data-lucide="clock" style="width: 14px; height: 14px; margin-right: 6px; color: var(--warning);"></i>Pendientes</span>
+                        <span class="chart-bar-value">${pendingText} <small class="text-muted">(${pendingPct}%)</small></span>
+                    </div>
+                    <div class="chart-bar-track">
+                        <div class="chart-bar-fill warning" style="width: ${pendingPct}%"></div>
+                    </div>
+                </div>
+            </div>
+        `;
+    } else {
+        // SVG Donuts segments
+        const r = 40;
+        const circ = 2 * Math.PI * r; // ~251.3
+        
+        const sStroke = (success / totalSum) * circ;
+        const dStroke = (dlt / totalSum) * circ;
+        const pStroke = (pending / totalSum) * circ;
+        
+        const sOffset = 0;
+        const dOffset = -sStroke;
+        const pOffset = -(sStroke + dStroke);
+
+        visualContent = `
+            <div class="circular-chart-visualizer">
+                <div style="position: relative; width: 140px; height: 140px; display: flex; align-items: center; justify-content: center;">
+                    <svg width="140" height="140" viewBox="0 0 100 100" class="donut-chart-svg">
+                        <circle cx="50" cy="50" r="40" fill="transparent" stroke="rgba(255,255,255,0.05)" stroke-width="8"></circle>
+                        ${success > 0 ? `
+                        <circle cx="50" cy="50" r="40" fill="transparent" stroke="var(--success)" stroke-width="8"
+                                stroke-dasharray="${sStroke} ${circ}" stroke-dashoffset="${sOffset}"
+                                transform="rotate(-90 50 50)" stroke-linecap="round"></circle>` : ''}
+                        ${dlt > 0 ? `
+                        <circle cx="50" cy="50" r="40" fill="transparent" stroke="var(--danger)" stroke-width="8"
+                                stroke-dasharray="${dStroke} ${circ}" stroke-dashoffset="${dOffset}"
+                                transform="rotate(-90 50 50)" stroke-linecap="round"></circle>` : ''}
+                        ${pending > 0 ? `
+                        <circle cx="50" cy="50" r="40" fill="transparent" stroke="var(--warning)" stroke-width="8"
+                                stroke-dasharray="${pStroke} ${circ}" stroke-dashoffset="${pOffset}"
+                                transform="rotate(-90 50 50)" stroke-linecap="round"></circle>` : ''}
+                    </svg>
+                    <div style="position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
+                        <span style="font-size: 1.1rem; font-weight: 800; color: white;">${receivedText}</span>
+                        <span style="font-size: 0.55rem; font-weight: 700; color: var(--text-muted); letter-spacing: 0.5px; text-transform: uppercase;">Recibidos</span>
+                    </div>
+                </div>
+                <div class="donut-legend">
+                    <div class="donut-legend-item">
+                        <span class="legend-dot success"></span>
+                        <span class="legend-label">Exitosos</span>
+                        <span class="legend-val">${successText} <small class="text-muted">(${successPct}%)</small></span>
+                    </div>
+                    <div class="donut-legend-item">
+                        <span class="legend-dot danger"></span>
+                        <span class="legend-label">DLTs</span>
+                        <span class="legend-val">${dltText} <small class="text-muted">(${dltPct}%)</small></span>
+                    </div>
+                    <div class="donut-legend-item">
+                        <span class="legend-dot warning"></span>
+                        <span class="legend-label">Pendientes</span>
+                        <span class="legend-val">${pendingText} <small class="text-muted">(${pendingPct}%)</small></span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    detailsRow.innerHTML = `
+        <td colspan="10" style="padding: 0;">
+            <div class="level-run-chart-container" id="level-run-chart-${runId}">
+                <div class="level-run-chart-header">
+                    <div class="level-run-chart-title">
+                        <i data-lucide="info" style="width: 14px; height: 14px; margin-right: 6px; color: var(--primary);"></i>
+                        <span>Resumen Detallado - Corrida #${runId}</span>
+                    </div>
+                    <div class="level-run-chart-toggle-group">
+                        <button class="btn-chart-toggle ${mode === 'bar' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'bar')" title="Vista de Barras">
+                            <i data-lucide="bar-chart-3" style="width: 12px; height: 12px;"></i>
+                            <span>Barras</span>
+                        </button>
+                        <button class="btn-chart-toggle ${mode === 'circle' ? 'active' : ''}" onclick="changeLevelRunChartMode(${runId}, 'circle')" title="Vista Circular">
+                            <i data-lucide="pie-chart" style="width: 12px; height: 12px;"></i>
+                            <span>Circular</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="level-run-chart-body">
+                    <div class="level-run-metadata-grid">
+                        <div class="meta-card">
+                            <span class="meta-label">Nivel</span>
+                            <span class="meta-value text-highlight">${run.versionName}</span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">ID de Registro</span>
+                            <span class="meta-value">#${run.id}</span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">Estado de Corrida</span>
+                            <span class="meta-value">
+                                <span class="badge-status ${statusClass}">${run.status}</span>
+                            </span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">Duración</span>
+                            <span class="meta-value">${durationText}</span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">Inicio</span>
+                            <span class="meta-value">${startText}</span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">Término</span>
+                            <span class="meta-value">${endText}</span>
+                        </div>
+                        <div class="meta-card" style="grid-column: span 2;">
+                            <span class="meta-label">Última Actualización</span>
+                            <span class="meta-value">${lastUpdatedText}</span>
+                        </div>
+                    </div>
+
+                    <div class="level-run-visualization-pane">
+                        ${visualContent}
+                    </div>
+                </div>
+            </div>
+        </td>
+    `;
+
+    if (isNew) {
+        masterRowElement.parentNode.insertBefore(detailsRow, masterRowElement.nextSibling);
+    }
+    
+    if (window.lucide) lucide.createIcons();
+};
+
+window.changeLevelRunChartMode = function(runId, mode) {
+    levelRunChartModes[runId] = mode;
+    const masterRow = document.getElementById(`level-run-row-${runId}`);
+    if (masterRow) {
+        renderLevelRunDetailsRow(runId, masterRow);
+    }
+};
+
+window.toggleAllLevelRunCharts = function() {
+    if (levelRuns.length === 0) return;
+    
+    const allExpanded = levelRuns.every(run => expandedLevelRunIds.has(run.id));
+    
+    levelRuns.forEach(run => {
+        const masterRow = document.getElementById(`level-run-row-${run.id}`);
+        if (!masterRow) return;
+        
+        const btnToggle = masterRow.querySelector('.btn-toggle-run-chart');
+        
+        if (allExpanded) {
+            // Collapse all
+            const detailsRow = document.getElementById(`level-run-details-row-${run.id}`);
+            if (detailsRow) detailsRow.remove();
+            masterRow.classList.remove('expanded-row-details');
+            expandedLevelRunIds.delete(run.id);
+            if (btnToggle) {
+                btnToggle.className = 'btn btn-primary btn-sm btn-icon-only btn-toggle-run-chart';
+                btnToggle.innerHTML = '<i data-lucide="pie-chart" style="width: 14px; height: 14px;"></i>';
+            }
+        } else {
+            // Expand all
+            if (!expandedLevelRunIds.has(run.id)) {
+                expandedLevelRunIds.add(run.id);
+                masterRow.classList.add('expanded-row-details');
+                if (btnToggle) {
+                    btnToggle.className = 'btn btn-secondary btn-sm btn-icon-only btn-toggle-run-chart';
+                    btnToggle.innerHTML = '<i data-lucide="chevron-up" style="width: 14px; height: 14px;"></i>';
+                }
+                renderLevelRunDetailsRow(run.id, masterRow);
+            }
+        }
+    });
+    
+    // Sync top toggle button label & icon
+    const btnToggleAll = document.getElementById('btn-toggle-all-charts');
+    const lblToggleAll = document.getElementById('lbl-toggle-all-charts');
+    if (btnToggleAll && lblToggleAll) {
+        if (!allExpanded) {
+            btnToggleAll.innerHTML = `<i data-lucide="minimize-2" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Contraer Gráficos</span>`;
+        } else {
+            btnToggleAll.innerHTML = `<i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Expandir Gráficos</span>`;
+        }
+    }
+    
+    if (window.lucide) lucide.createIcons();
+};
 
 window.deleteLevelRun = async function(runId, runName, btn) {
     const confirmed = await showConfirmModal(
@@ -3502,5 +3840,28 @@ function updateActiveLevelRunMetrics() {
         if (successCell) successCell.textContent = formatNum(activeLevelRun.totalSuccess);
         const dltCell = document.getElementById(`dlt-val-${activeLevelRun.id}`);
         if (dltCell) dltCell.textContent = formatNum(activeLevelRun.totalDlt);
+
+        // Update details chart row in real-time if it is expanded
+        if (expandedLevelRunIds.has(activeLevelRun.id)) {
+            const masterRow = document.getElementById(`level-run-row-${activeLevelRun.id}`);
+            if (masterRow) {
+                renderLevelRunDetailsRow(activeLevelRun.id, masterRow);
+            }
+        }
     }
+}
+
+function clearLevelRunsLocalStorage() {
+    localStorage.removeItem('levelRuns');
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith('run_duration_') || 
+                     key.startsWith('run_received_') || 
+                     key.startsWith('run_success_') || 
+                     key.startsWith('run_dlt_'))) {
+            keysToRemove.push(key);
+        }
+    }
+    keysToRemove.forEach(key => localStorage.removeItem(key));
 }

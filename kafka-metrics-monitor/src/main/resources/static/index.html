@@ -408,10 +408,16 @@
                 <div class="table-card">
                     <div class="table-controls" style="display: flex; justify-content: space-between; align-items: center;">
                         <span style="font-size: 1rem; color: white; font-weight: 700;">Historial de Procesamiento por Niveles</span>
-                        <button class="btn btn-danger btn-sm" id="btn-clear-level-history">
-                            <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
-                            <span>Limpiar Historial</span>
-                        </button>
+                        <div class="table-controls-actions" style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-sm" id="btn-toggle-all-charts" onclick="toggleAllLevelRunCharts()" title="Expandir o contraer todos los gráficos">
+                                <i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i>
+                                <span id="lbl-toggle-all-charts">Expandir Gráficos</span>
+                            </button>
+                            <button class="btn btn-danger btn-sm" id="btn-clear-level-history">
+                                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+                                <span>Limpiar Historial</span>
+                            </button>
+                        </div>
                     </div>
                     <div class="table-wrapper">
                         <table>
