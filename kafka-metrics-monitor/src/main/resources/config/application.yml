@@ -27,6 +27,6 @@ springdoc:
 logging:
   level:
     org.springdoc: DEBUG
-    pe.ms4m: DEBUG
+    pe.ms4m: INFO
     org.apache.kafka: WARN
     org.springframework.kafka: WARN

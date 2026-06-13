@@ -34,14 +34,10 @@ public class MetricsConsumerServiceCR {
             try {
                 String value = record.value();
 
-                // Log JSON raw
-                log.info("RAW JSON RECEIVED: {}", value);
-
                 String cleanedValue = value;
                 if (value != null && value.startsWith("\"") && value.endsWith("\"")) {
                     cleanedValue = value.substring(1, value.length() - 1);
                     cleanedValue = cleanedValue.replace("\\\"", "\"");
-                    log.debug("Cleaned JSON: {}", cleanedValue);
                 }
 
                 JsonNode node = mapper.readTree(cleanedValue);
@@ -53,13 +49,10 @@ public class MetricsConsumerServiceCR {
                     originalTypeHeaderIdSave = new String(originalTypeHeaderIdReceived.value());
                 }
 
-                // Verify if fields are available
-                log.info("Fields in JSON: {}", node.fieldNames());
-
                 String microservice = node.has("microservice") ? node.get("microservice").asText() : "MISSING";
                 String topic = node.has("topic") ? node.get("topic").asText() : "MISSING";
 
-                log.info("Parsed: microservice={}, topic={}", microservice, topic);
+                log.debug("Received event: microservice={}, topic={}", microservice, topic);
 
                 metricsRepository.incrementReceived(microservice, topic, originalTypeHeaderIdSave);
                 sseService.broadcast("received", microservice);
