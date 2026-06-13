@@ -28,6 +28,14 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
 
     @Modifying
     @Transactional
+    @Query("UPDATE DltErrorEntity d SET d.reprocessedSuccessfully = :reprocessedSuccessfully, " +
+            "d.lastReprocessResult = :result, " +
+            "d.lastReprocessedAt = CURRENT_TIMESTAMP " +
+            "WHERE d.id IN :dltIds")
+    void updateReprocessStatusBatch(@Param("dltIds") List<Long> dltIds, @Param("result") String result, @Param("reprocessedSuccessfully") boolean reprocessedSuccessfully);
+
+    @Modifying
+    @Transactional
     @Query("UPDATE DltErrorEntity d SET d.reprocessCount = d.reprocessCount + 1 WHERE d.id = :id")
     void incrementReprocessCount(@Param("id") Long id);
 
