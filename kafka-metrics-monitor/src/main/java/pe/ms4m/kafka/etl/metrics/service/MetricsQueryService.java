@@ -2,8 +2,16 @@ package pe.ms4m.kafka.etl.metrics.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.Predicate;
 import pe.ms4m.kafka.etl.metrics.dto.*;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltPageResponseDTO;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
@@ -22,6 +30,7 @@ public class MetricsQueryService {
     private static final int LIMIT_ERROR_MESSAGES_SHOW = 3;
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
+    private final EntityManager entityManager;
 
     /**
      * Global metrics view: summary of all microservices
@@ -63,6 +72,8 @@ public class MetricsQueryService {
             long msTopics = entry.getValue().size();
             long msTopicsDlt = entry.getValue().stream().filter(e -> e.getDltCount() > 0).count();
 
+            boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(msName, "IN_PROGRESS");
+
             microservices.add(MicroserviceSummaryDTO.builder()
                     .ms(msName)
                     .topics(msTopics)
@@ -74,6 +85,7 @@ public class MetricsQueryService {
                     .msgReprocessedSuccessfully(msReprocessedSuccessfully)
                     .msgPending(msPending)
                     .successRate(msSuccessRate)
+                    .reprocessing(msReprocessing)
                     .build());
         }
 
@@ -269,9 +281,8 @@ public class MetricsQueryService {
                     .sorted()
                     .collect(Collectors.toList());
 
-            // Get ALL errors for this topic (limit)
-            List<DltErrorEntity> errors = dltErrorsRepository.findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(topicName);
-            Map<String, ErrorTypeDetailDTO> errorTypes = getStringErrorTypeDetailDTOMap(errors, true);
+            // Optimize listing: do not query large DLT table for topic lists (errorTypes details are not used in UI tables)
+            Map<String, ErrorTypeDetailDTO> errorTypes = Collections.emptyMap();
 
             listTopicsDetail.add(TopicMetricsDTO.builder()
                     .topic(topicName)
@@ -390,9 +401,189 @@ public class MetricsQueryService {
                         .lastReprocessedAt(error.getLastReprocessedAt())
                         .originalValue(error.getOriginalValue())
                         .errorType(error.getErrorType())
-                        .errorMessage(error.getErrorMessage())
+        .errorMessage(error.getErrorMessage())
                         .build())
                 .collect(Collectors.toList());
     }
 
+    public DltPageResponseDTO getDltErrorsPaginated(String topic, String microservice, String status, String errorType, String search, int page, int size, boolean loadFilters, boolean loadDistinct) {
+        Specification<DltErrorEntity> spec = buildDltSpecification(topic, microservice, status, errorType, search);
+        
+        List<DltStatusDTO> items = new ArrayList<>();
+        long totalItems = 0;
+        int totalPages = 0;
+
+        if (size > 0) {
+            Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "occurredAt"));
+            Page<DltErrorEntity> errorPage = dltErrorsRepository.findAll(spec, pageable);
+            
+            items = errorPage.getContent().stream()
+                    .map(error -> DltStatusDTO.builder()
+                            .dltId(error.getId())
+                            .topic(error.getTopicName())
+                            .microservice(error.getMicroserviceName())
+                            .controlSenseId(error.getControlSenseId())
+                            .reprocessed(error.getReprocessCount() > 0)
+                            .reprocessedSuccessfully(error.getReprocessedSuccessfully())
+                            .reprocessCount(error.getReprocessCount())
+                            .lastReprocessResult(error.getLastReprocessResult())
+                            .lastReprocessedAt(error.getLastReprocessedAt())
+                            .originalValue(error.getOriginalValue())
+                            .errorType(error.getErrorType())
+                            .errorMessage(error.getErrorMessage())
+                            .build())
+                    .collect(Collectors.toList());
+            totalItems = errorPage.getTotalElements();
+            totalPages = errorPage.getTotalPages();
+        } else {
+            totalItems = dltErrorsRepository.count(spec);
+            totalPages = 0;
+        }
+
+        long pendingCount = -1;
+        long successCount = -1;
+        long failedCount = -1;
+        List<String> distinctMicroservices = null;
+        List<String> distinctTopics = null;
+        List<String> distinctErrorTypes = null;
+
+        if (loadFilters) {
+            Specification<DltErrorEntity> statsSpec = buildDltSpecification(topic, microservice, null, errorType, search);
+
+            // Optimize count queries into a single conditional aggregation query
+            jakarta.persistence.criteria.CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+            jakarta.persistence.criteria.CriteriaQuery<Object[]> cq = cb.createQuery(Object[].class);
+            jakarta.persistence.criteria.Root<DltErrorEntity> root = cq.from(DltErrorEntity.class);
+
+            jakarta.persistence.criteria.Predicate filterPredicate = statsSpec.toPredicate(root, cq, cb);
+            if (filterPredicate != null) {
+                cq.where(filterPredicate);
+            }
+
+            jakarta.persistence.criteria.Expression<Long> pendingExpr = cb.sum(
+                    cb.<Long>selectCase()
+                            .when(cb.and(
+                                    cb.equal(root.get("reprocessedSuccessfully"), false),
+                                    cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                                    cb.equal(root.get("reprocessCount").as(Integer.class), 0)
+                            ), 1L)
+                            .otherwise(0L)
+            );
+
+            jakarta.persistence.criteria.Expression<Long> successExpr = cb.sum(
+                    cb.<Long>selectCase()
+                            .when(cb.equal(root.get("reprocessedSuccessfully"), true), 1L)
+                            .otherwise(0L)
+            );
+
+            jakarta.persistence.criteria.Expression<Long> failedExpr = cb.sum(
+                    cb.<Long>selectCase()
+                            .when(cb.and(
+                                    cb.equal(root.get("reprocessedSuccessfully"), false),
+                                    cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                                    cb.greaterThan(root.get("reprocessCount").as(Integer.class), 0)
+                            ), 1L)
+                            .otherwise(0L)
+            );
+
+            cq.multiselect(pendingExpr, successExpr, failedExpr);
+
+            try {
+                Object[] result = entityManager.createQuery(cq).getSingleResult();
+                pendingCount = result[0] != null ? ((Number) result[0]).longValue() : 0L;
+                successCount = result[1] != null ? ((Number) result[1]).longValue() : 0L;
+                failedCount = result[2] != null ? ((Number) result[2]).longValue() : 0L;
+            } catch (Exception e) {
+                log.error("Error computing DLT counts via single query", e);
+            }
+
+            if (loadDistinct) {
+                distinctMicroservices = dltErrorsRepository.findDistinctMicroservices();
+                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice);
+                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes();
+            }
+        }
+
+        return DltPageResponseDTO.builder()
+                .items(items)
+                .totalItems(totalItems)
+                .totalPages(totalPages)
+                .currentPage(page)
+                .pageSize(size)
+                .pendingCount(pendingCount)
+                .successCount(successCount)
+                .failedCount(failedCount)
+                .distinctMicroservices(distinctMicroservices)
+                .distinctTopics(distinctTopics)
+                .distinctErrorTypes(distinctErrorTypes)
+                .build();
+    }
+
+    private Specification<DltErrorEntity> buildDltSpecification(String topic, String microservice, String status, String errorType, String search) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            if (topic != null && !topic.isEmpty()) {
+                predicates.add(cb.equal(root.get("topicName"), topic));
+            }
+            if (microservice != null && !microservice.isEmpty()) {
+                predicates.add(cb.equal(root.get("microserviceName"), microservice));
+            }
+            if (errorType != null && !errorType.isEmpty()) {
+                if (errorType.contains(".")) {
+                    predicates.add(cb.equal(root.get("errorType"), errorType));
+                } else {
+                    predicates.add(cb.or(
+                            cb.equal(root.get("errorType"), errorType),
+                            cb.like(root.get("errorType"), "%." + errorType)
+                    ));
+                }
+            }
+
+            if (status != null && !status.isEmpty()) {
+                switch (status.toUpperCase()) {
+                    case "SUCCESS":
+                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), true));
+                        break;
+                    case "IN_PROGRESS":
+                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
+                        predicates.add(cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS"));
+                        break;
+                    case "FAILED":
+                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
+                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
+                        predicates.add(cb.greaterThan(root.get("reprocessCount"), 0));
+                        break;
+                    case "PENDING":
+                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
+                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
+                        predicates.add(cb.equal(root.get("reprocessCount"), 0));
+                        break;
+                }
+            }
+
+            if (search != null && !search.trim().isEmpty()) {
+                String searchPattern = "%" + search.trim().toLowerCase() + "%";
+                List<Predicate> searchPredicates = new ArrayList<>();
+                searchPredicates.add(cb.like(cb.lower(root.get("microserviceName")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("topicName")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("errorType")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("errorMessage")), searchPattern));
+                
+                searchPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("controlSenseId"), "")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("originalValue"), "")), searchPattern));
+                
+                try {
+                    Long idSearch = Long.parseLong(search.trim());
+                    searchPredicates.add(cb.equal(root.get("id"), idSearch));
+                } catch (NumberFormatException e) {
+                    // Ignore
+                }
+
+                predicates.add(cb.or(searchPredicates.toArray(new Predicate[0])));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
 }

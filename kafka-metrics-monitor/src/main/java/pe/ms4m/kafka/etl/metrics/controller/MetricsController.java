@@ -16,6 +16,7 @@ import pe.ms4m.kafka.etl.metrics.dto.*;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
+import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltPageResponseDTO;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.service.DltReprocessService;
@@ -273,11 +274,19 @@ public class MetricsController {
             @ApiResponse(responseCode = "200", description = "Success")
     })
     @GetMapping("/dlt/list")
-    public ResponseEntity<ApiDtoResponse<List<DltStatusDTO>>> getDltErrors(
+    public ResponseEntity<ApiDtoResponse<DltPageResponseDTO>> getDltErrors(
             @RequestParam(required = false) String topic,
-            @RequestParam(required = false) String microservice) {
-        List<DltStatusDTO> list = metricsQueryService.getDltErrors(topic, microservice);
-        return ResponseEntity.ok(ApiDtoResponse.success(list));
+            @RequestParam(required = false) String microservice,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String errorType,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size,
+            @RequestParam(defaultValue = "false") boolean loadFilters,
+            @RequestParam(defaultValue = "false") boolean loadDistinct) {
+        DltPageResponseDTO pageResponse = metricsQueryService.getDltErrorsPaginated(
+                topic, microservice, status, errorType, search, page, size, loadFilters, loadDistinct);
+        return ResponseEntity.ok(ApiDtoResponse.success(pageResponse));
     }
 
     @ExceptionHandler({
