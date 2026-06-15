@@ -16,8 +16,10 @@ import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusDTO;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.entity.MicroserviceTopicMetricsEntity;
+import pe.ms4m.kafka.etl.metrics.entity.LevelRunEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
 import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
+import pe.ms4m.kafka.etl.metrics.repository.LevelRunsRepository;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -30,6 +32,7 @@ public class MetricsQueryService {
     private static final int LIMIT_ERROR_MESSAGES_SHOW = 3;
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
+    private final LevelRunsRepository levelRunsRepository;
     private final EntityManager entityManager;
 
     /**
@@ -58,6 +61,17 @@ public class MetricsQueryService {
                 .filter(m -> m.getDltCount() > 0)
                 .count();
 
+        // Get active run topic filter
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        final String finalTopicFilter = topicFilter;
+
         // Microservice summary
         List<MicroserviceSummaryDTO> microservices = new ArrayList<>();
         for (Map.Entry<String, List<MicroserviceTopicMetricsEntity>> entry : byMicroservice.entrySet()) {
@@ -74,6 +88,19 @@ public class MetricsQueryService {
 
             boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(msName, "IN_PROGRESS");
 
+            // Calculate last message timestamp for microservice based on filter
+            Long msLastMessageTimestamp = entry.getValue().stream()
+                    .filter(m -> {
+                        if ("READ".equals(finalTopicFilter)) {
+                            return m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read");
+                        }
+                        return true;
+                    })
+                    .map(MicroserviceTopicMetricsEntity::getLastMessageTimestamp)
+                    .filter(Objects::nonNull)
+                    .max(Long::compare)
+                    .orElse(null);
+
             microservices.add(MicroserviceSummaryDTO.builder()
                     .ms(msName)
                     .topics(msTopics)
@@ -86,8 +113,22 @@ public class MetricsQueryService {
                     .msgPending(msPending)
                     .successRate(msSuccessRate)
                     .reprocessing(msReprocessing)
+                    .lastMessageTimestamp(msLastMessageTimestamp)
                     .build());
         }
+
+        // Calculate global last message timestamp based on filter
+        Long globalLastMessageTimestamp = allMetrics.stream()
+                .filter(m -> {
+                    if ("READ".equals(finalTopicFilter)) {
+                        return m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read");
+                    }
+                    return true;
+                })
+                .map(MicroserviceTopicMetricsEntity::getLastMessageTimestamp)
+                .filter(Objects::nonNull)
+                .max(Long::compare)
+                .orElse(null);
 
         return GlobalMetricsDTO.builder()
                 .timestamp(System.currentTimeMillis())
@@ -102,6 +143,7 @@ public class MetricsQueryService {
                 .totalTopicsDLQ((int) totalTopicsDLQ)
                 .overallSuccessRate(overallSuccessRate)
                 .microservices(microservices)
+                .lastMessageTimestamp(globalLastMessageTimestamp)
                 .build();
     }
 

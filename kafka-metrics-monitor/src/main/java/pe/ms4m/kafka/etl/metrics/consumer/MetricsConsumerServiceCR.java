@@ -10,7 +10,9 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
+import pe.ms4m.kafka.etl.metrics.entity.LevelRunEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
+import pe.ms4m.kafka.etl.metrics.repository.LevelRunsRepository;
 import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
 import pe.ms4m.kafka.etl.metrics.service.SseService;
 
@@ -26,8 +28,31 @@ public class MetricsConsumerServiceCR {
 
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
+    private final LevelRunsRepository levelRunsRepository;
     private final SseService sseService;
     private final ObjectMapper mapper;
+
+    private void updateActiveRunRealTime(long maxTimestamp) {
+        if (maxTimestamp <= 0) return;
+        try {
+            List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+            if (!activeRuns.isEmpty()) {
+                LevelRunEntity run = activeRuns.get(0);
+                LocalDateTime eventTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(maxTimestamp), ZoneId.systemDefault());
+                if (eventTime.isAfter(run.getStartTime())) {
+                    if (run.getRealEndTime() == null || eventTime.isAfter(run.getRealEndTime())) {
+                        run.setRealEndTime(eventTime);
+                        long durationSecs = java.time.Duration.between(run.getStartTime(), eventTime).getSeconds();
+                        run.setRealDuration(Math.max(0L, durationSecs));
+                        levelRunsRepository.save(run);
+                        log.debug("Updated active level run real end time to {} and duration to {}s", eventTime, durationSecs);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("Error updating active level run real time: {}", e.getMessage());
+        }
+    }
 
     @KafkaListener(topics = "metrics.received", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
     public void consumeReceived(List<ConsumerRecord<String, String>> records, Acknowledgment ack) {
@@ -36,6 +61,17 @@ public class MetricsConsumerServiceCR {
             Map<String, String> keyToMicroservice = new HashMap<>();
             Map<String, String> keyToTopic = new HashMap<>();
             Map<String, String> keyToHeader = new HashMap<>();
+            Map<String, Long> keyToMaxTimestamp = new HashMap<>();
+
+            List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+            String topicFilter = "TODOS";
+            if (!activeRuns.isEmpty()) {
+                topicFilter = activeRuns.get(0).getTopicFilter();
+                if (topicFilter == null) {
+                    topicFilter = "TODOS";
+                }
+            }
+            long activeRunMaxTimestamp = 0L;
 
             for (ConsumerRecord<String, String> record : records) {
                 try {
@@ -56,12 +92,25 @@ public class MetricsConsumerServiceCR {
 
                     String microservice = node.has("microservice") ? node.get("microservice").asText() : "MISSING";
                     String topic = node.has("topic") ? node.get("topic").asText() : "MISSING";
+                    long timestamp = node.has("timestamp") ? node.get("timestamp").asLong() : 0L;
+                    if (timestamp == 0L) {
+                        timestamp = record.timestamp();
+                    }
 
                     String key = microservice + "|" + topic + "|" + (originalTypeHeaderIdSave != null ? originalTypeHeaderIdSave : "");
                     batchCounts.merge(key, 1L, Long::sum);
                     keyToMicroservice.put(key, microservice);
                     keyToTopic.put(key, topic);
                     keyToHeader.put(key, originalTypeHeaderIdSave);
+                    keyToMaxTimestamp.merge(key, timestamp, Math::max);
+
+                    if (timestamp > 0L) {
+                        boolean matchesFilter = "TODOS".equals(topicFilter) || 
+                            ("READ".equals(topicFilter) && topic != null && topic.toLowerCase().contains("read"));
+                        if (matchesFilter) {
+                            activeRunMaxTimestamp = Math.max(activeRunMaxTimestamp, timestamp);
+                        }
+                    }
 
                 } catch (Exception e) {
                     log.error("Error parsing received event in batch loop: {}", e.getMessage(), e);
@@ -72,13 +121,18 @@ public class MetricsConsumerServiceCR {
                 String microservice = keyToMicroservice.get(key);
                 String topic = keyToTopic.get(key);
                 String header = keyToHeader.get(key);
+                Long maxTimestamp = keyToMaxTimestamp.get(key);
                 try {
                     log.debug("Received batch increment: microservice={}, topic={}, count={}", microservice, topic, count);
-                    metricsRepository.incrementReceivedBatch(microservice, topic, count, header);
+                    metricsRepository.incrementReceivedBatch(microservice, topic, count, header, maxTimestamp);
                 } catch (Exception e) {
                     log.error("Error incrementing received batch in DB: {}", e.getMessage(), e);
                 }
             });
+
+            if (activeRunMaxTimestamp > 0L) {
+                updateActiveRunRealTime(activeRunMaxTimestamp);
+            }
 
             Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
             for (String microservice : uniqueMicroservices) {
@@ -99,6 +153,17 @@ public class MetricsConsumerServiceCR {
             Map<String, String> keyToMicroservice = new HashMap<>();
             Map<String, String> keyToTopic = new HashMap<>();
             Map<String, String> keyToHeader = new HashMap<>();
+            Map<String, Long> keyToMaxTimestamp = new HashMap<>();
+
+            List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+            String topicFilter = "TODOS";
+            if (!activeRuns.isEmpty()) {
+                topicFilter = activeRuns.get(0).getTopicFilter();
+                if (topicFilter == null) {
+                    topicFilter = "TODOS";
+                }
+            }
+            long activeRunMaxTimestamp = 0L;
 
             List<Long> dltIdsToSuccess = new ArrayList<>();
             Set<String> reprocessCountTopics = new HashSet<>();
@@ -110,6 +175,10 @@ public class MetricsConsumerServiceCR {
 
                     String microservice = node.get("microservice").asText();
                     String topic = node.get("topic").asText();
+                    long timestamp = node.has("timestamp") ? node.get("timestamp").asLong() : 0L;
+                    if (timestamp == 0L) {
+                        timestamp = record.timestamp();
+                    }
 
                     String originalTypeHeaderId = null;
                     Header typeHeaderId = record.headers().lastHeader("__OriginalTypeId__");
@@ -122,6 +191,15 @@ public class MetricsConsumerServiceCR {
                     keyToMicroservice.put(key, microservice);
                     keyToTopic.put(key, topic);
                     keyToHeader.put(key, originalTypeHeaderId);
+                    keyToMaxTimestamp.merge(key, timestamp, Math::max);
+
+                    if (timestamp > 0L) {
+                        boolean matchesFilter = "TODOS".equals(topicFilter) || 
+                            ("READ".equals(topicFilter) && topic != null && topic.toLowerCase().contains("read"));
+                        if (matchesFilter) {
+                            activeRunMaxTimestamp = Math.max(activeRunMaxTimestamp, timestamp);
+                        }
+                    }
 
                     Header dltIdHeader = record.headers().lastHeader("dlt-id");
                     if (dltIdHeader != null) {
@@ -139,13 +217,18 @@ public class MetricsConsumerServiceCR {
                 String microservice = keyToMicroservice.get(key);
                 String topic = keyToTopic.get(key);
                 String header = keyToHeader.get(key);
+                Long maxTimestamp = keyToMaxTimestamp.get(key);
                 try {
                     log.debug("Success batch increment: microservice={}, topic={}, count={}", microservice, topic, count);
-                    metricsRepository.incrementSuccessBatch(microservice, topic, count, header);
+                    metricsRepository.incrementSuccessBatch(microservice, topic, count, header, maxTimestamp);
                 } catch (Exception e) {
                     log.error("Error incrementing success batch in DB: {}", e.getMessage(), e);
                 }
             });
+
+            if (activeRunMaxTimestamp > 0L) {
+                updateActiveRunRealTime(activeRunMaxTimestamp);
+            }
 
             if (!dltIdsToSuccess.isEmpty()) {
                 try {
@@ -184,6 +267,17 @@ public class MetricsConsumerServiceCR {
             Map<String, String> keyToMicroservice = new HashMap<>();
             Map<String, String> keyToTopic = new HashMap<>();
             Map<String, String> keyToHeader = new HashMap<>();
+            Map<String, Long> keyToMaxTimestamp = new HashMap<>();
+
+            List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+            String topicFilter = "TODOS";
+            if (!activeRuns.isEmpty()) {
+                topicFilter = activeRuns.get(0).getTopicFilter();
+                if (topicFilter == null) {
+                    topicFilter = "TODOS";
+                }
+            }
+            long activeRunMaxTimestamp = 0L;
 
             for (ConsumerRecord<String, String> record : records) {
                 try {
@@ -197,7 +291,10 @@ public class MetricsConsumerServiceCR {
                     errorType = errorType != null && errorType.length() > 700 ? errorType.substring(0, 699) : errorType;
                     boolean printTextCSId = node.get("printTextCSId").asBoolean();
                     String valueRowC4MIdentifier = node.has("controlSenseId") ? node.get("controlSenseId").asText() : null;
-                    long timestamp = node.get("timestamp").asLong();
+                    long timestamp = node.has("timestamp") ? node.get("timestamp").asLong() : 0L;
+                    if (timestamp == 0L) {
+                        timestamp = record.timestamp();
+                    }
 
                     log.warn("DLT event: microservice={}, topic={}, errorType={}, csid={}",
                             microservice, topic, errorType, valueRowC4MIdentifier);
@@ -220,6 +317,15 @@ public class MetricsConsumerServiceCR {
                         keyToMicroservice.put(key, microservice);
                         keyToTopic.put(key, topic);
                         keyToHeader.put(key, originalTypeHeaderId);
+                        keyToMaxTimestamp.merge(key, timestamp, Math::max);
+                    }
+
+                    if (timestamp > 0L) {
+                        boolean matchesFilter = "TODOS".equals(topicFilter) || 
+                            ("READ".equals(topicFilter) && topic != null && topic.toLowerCase().contains("read"));
+                        if (matchesFilter) {
+                            activeRunMaxTimestamp = Math.max(activeRunMaxTimestamp, timestamp);
+                        }
                     }
 
                     String keyCSIDPrinted = printTextCSId ? "csid" : valueRowC4MIdentifier != null ? "csid2" : "null";
@@ -272,12 +378,17 @@ public class MetricsConsumerServiceCR {
                 String microservice = keyToMicroservice.get(key);
                 String topic = keyToTopic.get(key);
                 String header = keyToHeader.get(key);
+                Long maxTimestamp = keyToMaxTimestamp.get(key);
                 try {
-                    metricsRepository.incrementDltBatch(microservice, topic, count, header);
+                    metricsRepository.incrementDltBatch(microservice, topic, count, header, maxTimestamp);
                 } catch (Exception e) {
                     log.error("Error incrementing DLT batch count: {}", e.getMessage(), e);
                 }
             });
+
+            if (activeRunMaxTimestamp > 0L) {
+                updateActiveRunRealTime(activeRunMaxTimestamp);
+            }
 
             Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
             if (uniqueMicroservices.isEmpty()) {

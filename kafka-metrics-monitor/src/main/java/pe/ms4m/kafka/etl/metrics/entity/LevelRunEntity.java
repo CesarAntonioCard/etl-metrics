@@ -49,4 +49,14 @@ public class LevelRunEntity {
     @Column(name = "total_dlt", nullable = false)
     @Builder.Default
     private Long totalDlt = 0L;
+
+    @Column(name = "real_end_time")
+    private LocalDateTime realEndTime;
+
+    @Column(name = "real_duration")
+    private Long realDuration;
+
+    @Column(name = "topic_filter", length = 50)
+    @Builder.Default
+    private String topicFilter = "TODOS";
 }

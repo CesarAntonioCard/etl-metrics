@@ -1900,4 +1900,22 @@ tr:hover td {
     color: white;
 }
 
+/* Utility text color classes */
+.text-success {
+    color: var(--success) !important;
+}
+.text-warning {
+    color: var(--warning) !important;
+}
+.text-danger {
+    color: var(--danger) !important;
+}
+.text-primary {
+    color: var(--primary) !important;
+}
+.text-muted {
+    color: var(--text-muted) !important;
+}
+
+
 

@@ -46,4 +46,7 @@ public class MicroserviceTopicMetricsEntity {
 
     @Column(name = "original_type_header_id", length = 100)
     private String originalTypeHeaderId;
+
+    @Column(name = "last_message_timestamp")
+    private Long lastMessageTimestamp;
 }
