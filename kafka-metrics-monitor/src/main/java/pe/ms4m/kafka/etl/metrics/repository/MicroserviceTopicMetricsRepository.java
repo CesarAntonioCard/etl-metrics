@@ -56,6 +56,48 @@ public interface MicroserviceTopicMetricsRepository extends JpaRepository<Micros
                       @Param("topicName") String topicName,
                       @Param("originalTypeHeaderId") String originalTypeHeaderId);
 
+    @Modifying
+    @Transactional
+    @Query(value = """
+    INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, received_count, last_updated, original_type_header_id)
+    VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+    ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+        received_count = "METRICS"."microservice_topic_metrics".received_count + :count,
+        last_updated = NOW()
+    """, nativeQuery = true)
+    void incrementReceivedBatch(@Param("microserviceName") String microserviceName,
+                                @Param("topicName") String topicName,
+                                @Param("count") long count,
+                                @Param("originalTypeHeaderId") String originalTypeHeaderId);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, success_count, last_updated, original_type_header_id)
+        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+        ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+            success_count = "METRICS"."microservice_topic_metrics".success_count + :count,
+            last_updated = NOW()
+        """, nativeQuery = true)
+    void incrementSuccessBatch(@Param("microserviceName") String microserviceName,
+                               @Param("topicName") String topicName,
+                               @Param("count") long count,
+                               @Param("originalTypeHeaderId") String originalTypeHeaderId);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, dlt_count, last_updated, original_type_header_id)
+        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+        ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
+            dlt_count = "METRICS"."microservice_topic_metrics".dlt_count + :count,
+            last_updated = NOW()
+        """, nativeQuery = true)
+    void incrementDltBatch(@Param("microserviceName") String microserviceName,
+                           @Param("topicName") String topicName,
+                           @Param("count") long count,
+                           @Param("originalTypeHeaderId") String originalTypeHeaderId);
+
     @Query(value = """
         SELECT * FROM "METRICS"."microservice_topic_metrics"
         WHERE (dlt_count > 0 AND :onlyDLTContain = true) OR (dlt_count = 0 AND :onlyDLTContain = false)

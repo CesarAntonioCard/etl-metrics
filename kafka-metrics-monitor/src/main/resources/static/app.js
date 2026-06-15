@@ -87,6 +87,7 @@ function throttle(func, limit) {
 let globalMetricsData = null;
 let topicsData = [];
 let dltData = [];
+let dltDataStale = true;
 let refreshIntervalId = null;
 let sseSource = null;
 let dltCurrentPage = 1;
@@ -134,6 +135,7 @@ const throttledRenderDlt = throttle(() => {
 let globalMetricsAbortController = null;
 let topicsAbortController = null;
 let dltListAbortController = null;
+let dltRealtimeAbortController = null;
 let sseAutoCloseTimeout = null;
 let sseKeepAliveExplicit = false;
 let sseInactivityTimeoutId = null;
@@ -258,8 +260,13 @@ function initTabNavigation() {
             } else if (targetId === 'view-topics') {
                 renderTopicsTable();
             } else if (targetId === 'view-dlt') {
-                renderDltSummaryStats();
-                renderDltTable();
+                if (dltDataStale) {
+                    dltDataStale = false;
+                    fetchDltList(true, true, false);
+                } else {
+                    renderDltSummaryStats();
+                    renderDltTable();
+                }
             } else if (targetId === 'view-level-summary') {
                 renderLevelSummaryTable();
             }
@@ -441,24 +448,23 @@ function initControlListeners() {
     // DLT Filters and Search
     document.getElementById('input-search-dlt').addEventListener('input', debounce(() => {
         dltCurrentPage = 1;
-        renderDltTable();
+        fetchDltList(true, false, false);
     }, 300));
     document.getElementById('select-filter-dlt-ms').addEventListener('change', () => {
         dltCurrentPage = 1;
-        populateDltDropdownFilters(false, true, false);
-        renderDltTable();
+        fetchDltList(true, false, false);
     });
     document.getElementById('select-filter-dlt-topic').addEventListener('change', () => {
         dltCurrentPage = 1;
-        renderDltTable();
+        fetchDltList(true, false, false);
     });
     document.getElementById('select-filter-dlt-status').addEventListener('change', () => {
         dltCurrentPage = 1;
-        renderDltTable();
+        fetchDltList(true, false, false);
     });
     document.getElementById('select-filter-dlt-type').addEventListener('change', () => {
         dltCurrentPage = 1;
-        renderDltTable();
+        fetchDltList(true, false, false);
     });
 
     // Select all checkbox in DLT Table
@@ -486,48 +492,74 @@ function initControlListeners() {
     });
 
     // Export selected as JSON
-    document.getElementById('btn-export-json').addEventListener('click', () => {
+    document.getElementById('btn-export-json').addEventListener('click', async () => {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        const selectedItems = dltData.filter(item => ids.includes(item.dltId));
-        downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
-        showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
-        logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
+        try {
+            const response = await fetch(`${API_BASE}/dlt/status/batch`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(ids)
+            });
+            if (!response.ok) throw new Error('Status batch API error');
+            const res = await response.json();
+            const selectedItems = res.data?.items || [];
+            
+            downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
+            showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
+            logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
+        } catch (error) {
+            console.error('Failed to export selected JSON:', error);
+            showToast('Error de Exportación', 'No se pudieron recuperar los detalles para la exportación.', 'error');
+        }
     });
 
     // Export selected as CSV
-    document.getElementById('btn-export-csv').addEventListener('click', () => {
+    document.getElementById('btn-export-csv').addEventListener('click', async () => {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        const selectedItems = dltData.filter(item => ids.includes(item.dltId));
-        
-        let csvContent = 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
-        selectedItems.forEach(item => {
-            const row = [
-                item.dltId,
-                `"${(item.microservice || '').replace(/"/g, '""')}"`,
-                `"${item.topic.replace(/"/g, '""')}"`,
-                `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
-                `"${item.errorType.replace(/"/g, '""')}"`,
-                `"${item.errorMessage.replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
-                item.reprocessCount,
-                item.reprocessedSuccessfully,
-                `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
-                `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
-            ];
-            csvContent += row.join(',') + '\n';
-        });
+        try {
+            const response = await fetch(`${API_BASE}/dlt/status/batch`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(ids)
+            });
+            if (!response.ok) throw new Error('Status batch API error');
+            const res = await response.json();
+            const selectedItems = res.data?.items || [];
 
-        downloadFile(csvContent, 'dlt_errors_export.csv', 'text/csv;charset=utf-8;');
-        showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a CSV.`, 'success');
-        logAction(`Exportados ${ids.length} errores DLT a archivo CSV.`);
+            let csvContent = 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+            selectedItems.forEach(item => {
+                const row = [
+                    item.dltId,
+                    `"${(item.microservice || '').replace(/"/g, '""')}"`,
+                    `"${item.topic.replace(/"/g, '""')}"`,
+                    `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                    `"${item.errorType.replace(/"/g, '""')}"`,
+                    `"${item.errorMessage.replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
+                    item.reprocessCount,
+                    item.reprocessedSuccessfully,
+                    `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
+                    `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
+                ];
+                csvContent += row.join(',') + '\n';
+            });
+
+            downloadFile(csvContent, 'dlt_errors_export.csv', 'text/csv;charset=utf-8;');
+            showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a CSV.`, 'success');
+            logAction(`Exportados ${ids.length} errores DLT a archivo CSV.`);
+        } catch (error) {
+            console.error('Failed to export selected CSV:', error);
+            showToast('Error de Exportación', 'No se pudieron recuperar los detalles para la exportación.', 'error');
+        }
     });
 
     // Reprocess All DLTs
     document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
-        const pendingCount = dltData.filter(d => !d.reprocessedSuccessfully).length;
+        const pendingEl = document.getElementById('lbl-dlt-stat-pending');
+        const pendingCount = pendingEl ? parseInt(pendingEl.textContent) || 0 : 0;
         if (pendingCount === 0) {
             showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
             return;
@@ -695,9 +727,14 @@ function connectSSE() {
                 topicsData = data.topics.topics || [];
                 throttledRenderTopics();
             }
-            if (data.dlt) {
-                dltData = data.dlt;
-                throttledRenderDlt();
+            if (data.dltUpdated) {
+                const activeTab = document.querySelector('.menu-item.active');
+                const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
+                if (isDltTabActive) {
+                    throttledFetchDltList(true, false, true);
+                } else {
+                    dltDataStale = true;
+                }
             }
         } catch (err) {
             console.error("Error parsing dlt SSE data:", err);
@@ -720,9 +757,14 @@ function connectSSE() {
                 topicsData = data.topics.topics || [];
                 throttledRenderTopics();
             }
-            if (data.dlt) {
-                dltData = data.dlt;
-                throttledRenderDlt();
+            if (data.dltUpdated) {
+                const activeTab = document.querySelector('.menu-item.active');
+                const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
+                if (isDltTabActive) {
+                    throttledFetchDltList(true, false, true);
+                } else {
+                    dltDataStale = true;
+                }
             }
         } catch (err) {
             console.error("Error parsing reprocess SSE data:", err);
@@ -747,16 +789,16 @@ function connectSSE() {
                 microservices: []
             };
             topicsData = data.topics ? (data.topics.topics || []) : [];
-            dltData = data.dlt || [];
+            dltData = [];
+            dltCurrentPage = 1;
             
             updateActiveLevelRunMetrics();
             renderDashboardSummary();
             renderMicroserviceHealthChecklist();
             renderMicroservicesView();
             renderTopicsTable();
-            populateDltDropdownFilters();
-            renderDltSummaryStats();
-            renderDltTable();
+            
+            fetchDltList(true, true, false);
         } catch (err) {
             console.error("Error parsing reset SSE data:", err);
         }
@@ -1124,22 +1166,124 @@ async function fetchTopics() {
     }
 }
 
-async function fetchDltList() {
-    if (dltListAbortController) {
-        dltListAbortController.abort();
+async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtimeUpdate = false) {
+    let signal = null;
+    if (isRealtimeUpdate) {
+        if (dltRealtimeAbortController) {
+            dltRealtimeAbortController.abort();
+        }
+        dltRealtimeAbortController = new AbortController();
+        signal = dltRealtimeAbortController.signal;
+    } else {
+        if (dltListAbortController) {
+            dltListAbortController.abort();
+        }
+        dltListAbortController = new AbortController();
+        signal = dltListAbortController.signal;
     }
-    dltListAbortController = new AbortController();
+
+    const tbody = document.getElementById('tbody-dlt');
+    const paginatorContainer = document.getElementById('dlt-pagination');
+
+    if (!isRealtimeUpdate) {
+        if (tbody) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="9" style="text-align: center; padding: 40px 0;">
+                        <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--primary);">
+                            <i data-lucide="loader-2" class="spin" style="width: 36px; height: 36px;"></i>
+                            <span style="font-size: 0.9rem; color: var(--text-muted);">Cargando errores desde el servidor...</span>
+                        </div>
+                    </td>
+                </tr>
+            `;
+            if (window.lucide) lucide.createIcons();
+        }
+
+        // Render disabled placeholder paginator on first load if container is empty
+        if (paginatorContainer && paginatorContainer.innerHTML === '') {
+            paginatorContainer.innerHTML = `
+                <div class="pagination-wrapper" style="opacity: 0.5; pointer-events: none;">
+                    <div class="pagination-size">
+                        <span style="font-size: 0.85rem; color: var(--text-muted);">Mostrar</span>
+                        <select disabled><option>${dltPageSize}</option></select>
+                        <span style="font-size: 0.85rem; color: var(--text-muted);">por página</span>
+                    </div>
+                    <div class="pagination-info">Cargando paginación...</div>
+                    <div class="pagination-controls">
+                        <button class="btn btn-secondary btn-sm btn-icon-only" disabled><i data-lucide="chevrons-left"></i></button>
+                        <button class="btn btn-secondary btn-sm btn-icon-only" disabled><i data-lucide="chevron-left"></i></button>
+                        <button class="btn btn-sm btn-primary pagination-btn" style="min-width: 32px;" disabled>${dltCurrentPage}</button>
+                        <button class="btn btn-secondary btn-sm btn-icon-only" disabled><i data-lucide="chevron-right"></i></button>
+                        <button class="btn btn-secondary btn-sm btn-icon-only" disabled><i data-lucide="chevrons-right"></i></button>
+                    </div>
+                </div>
+            `;
+            if (window.lucide) lucide.createIcons();
+        }
+    }
+
     try {
-        const response = await fetch(`${API_BASE}/dlt/list`, { signal: dltListAbortController.signal });
+        const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
+        const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
+        const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
+        const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
+        const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
+
+        const params = new URLSearchParams({
+            page: isRealtimeUpdate ? 0 : dltCurrentPage - 1,
+            size: isRealtimeUpdate ? 0 : dltPageSize,
+            microservice: msFilter,
+            topic: topicFilter,
+            status: statusFilter,
+            errorType: typeFilter,
+            search: searchQuery,
+            loadFilters: loadFilters,
+            loadDistinct: loadDistinct
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`, { signal: signal });
         if (!response.ok) throw new Error('DLT list API error');
         const json = await response.json();
-        dltData = json.data || json || [];
+        const resData = json.data || {};
+        
+        const totalItems = resData.totalItems || 0;
+        const totalPages = resData.totalPages || 0;
 
         // Update UI panels related to DLT console
         updateHeaderTimestamp();
-        populateDltDropdownFilters();
-        renderDltSummaryStats();
-        renderDltTable();
+        
+        if (loadFilters && loadDistinct && resData.distinctMicroservices) {
+            populateDltDropdownFilters(
+                resData.distinctMicroservices,
+                resData.distinctTopics,
+                resData.distinctErrorTypes
+            );
+        }
+        
+        if (loadFilters && resData.pendingCount !== -1) {
+            renderDltSummaryStats(
+                resData.pendingCount || 0,
+                resData.successCount || 0,
+                resData.failedCount || 0,
+                totalItems
+            );
+        } else {
+            const lblTotal = document.getElementById('lbl-dlt-stat-total');
+            if (lblTotal) lblTotal.textContent = totalItems;
+        }
+
+        if (isRealtimeUpdate) {
+            // Only update page text and pagination wrapper, do not touch the table body data
+            const lblSummary = document.getElementById('lbl-dlt-summary');
+            if (lblSummary) {
+                lblSummary.textContent = `Mostrando ${dltData.length} de ${totalItems} errores`;
+            }
+            renderDltPagination(totalItems);
+        } else {
+            dltData = resData.items || [];
+            renderDltTable(totalItems, totalPages);
+        }
 
         // Re-render microservices because DLT list changes might affect the "PROCESANDO" health status of cards
         renderMicroserviceHealthChecklist();
@@ -1156,11 +1300,21 @@ async function fetchDltList() {
 // Master loader function (runs on startup or manual refresh)
 async function loadAllData() {
     try {
-        await Promise.all([
+        const activeTab = document.querySelector('.menu-item.active');
+        const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
+        
+        const promises = [
             fetchGlobalMetrics(),
-            fetchTopics(),
-            fetchDltList()
-        ]);
+            fetchTopics()
+        ];
+        
+        if (isDltTabActive) {
+            promises.push(fetchDltList(true, true, false));
+        } else {
+            dltDataStale = true;
+        }
+        
+        await Promise.all(promises);
     } catch (error) {
         console.error('Failed to load full metrics data:', error);
     }
@@ -1464,8 +1618,8 @@ function sortMicroservices(microservices) {
         const aRemaining = a.msgDLQRemaining || 0;
         const bRemaining = b.msgDLQRemaining || 0;
         
-        const aProcessing = a.msgPending > 0 || dltData.some(d => d.microservice === a.ms && d.lastReprocessResult === 'IN_PROGRESS');
-        const bProcessing = b.msgPending > 0 || dltData.some(d => d.microservice === b.ms && d.lastReprocessResult === 'IN_PROGRESS');
+        const aProcessing = a.msgPending > 0 || !!a.reprocessing;
+        const bProcessing = b.msgPending > 0 || !!b.reprocessing;
 
         let aWeight = 2; // Healthy
         if (aRemaining > 0) aWeight = 0; // Alert DLT
@@ -1513,7 +1667,7 @@ function renderMicroserviceHealthChecklist() {
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
         
-        const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
 
         if (isProcessing) {
             dotClass = 'health-dot-warning';
@@ -1566,7 +1720,7 @@ function renderMicroservicesView() {
         const dltCount = ms.msgDLQRemaining;
         const isHealthy = dltCount === 0;
 
-        const isProcessing = ms.msgPending > 0 || dltData.some(d => d.microservice === ms.ms && d.lastReprocessResult === 'IN_PROGRESS');
+        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
@@ -1885,8 +2039,8 @@ window.changeTopicsPage = function(page) {
     renderTopicsTable();
 };
 
-// Fill DLT Filters options
-function populateDltDropdownFilters(updateMs = true, updateTopic = true, updateType = true) {
+// Fill DLT Filters options from backend lists
+function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics = [], distinctErrorTypes = []) {
     const selectMs = document.getElementById('select-filter-dlt-ms');
     const selectTopic = document.getElementById('select-filter-dlt-topic');
     const selectType = document.getElementById('select-filter-dlt-type');
@@ -1897,108 +2051,49 @@ function populateDltDropdownFilters(updateMs = true, updateTopic = true, updateT
     const currentTopicValue = selectTopic.value;
     const currentTypeValue = selectType.value;
 
-    const msSet = new Set();
-    const topicSet = new Set();
-    const typeSet = new Set();
-
-    dltData.forEach(dlt => {
-        if (dlt.microservice) msSet.add(dlt.microservice);
-        if (!currentMsValue || dlt.microservice === currentMsValue) {
-            if (dlt.topic) topicSet.add(dlt.topic);
-        }
-        if (dlt.errorType) typeSet.add(dlt.errorType);
+    // Render Microservices
+    selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+    distinctMicroservices.forEach(ms => {
+        selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
     });
 
-    if (updateMs) {
-        selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
-        Array.from(msSet).sort().forEach(ms => {
-            selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
-        });
-    }
+    // Render Topics
+    selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+    distinctTopics.forEach(topic => {
+        selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+    });
 
-    if (updateTopic) {
-        selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
-        Array.from(topicSet).sort().forEach(topic => {
-            selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
-        });
-    }
-
-    if (updateType) {
-        selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
-        Array.from(typeSet).sort().forEach(type => {
-            selectType.innerHTML += `<option value="${type}" ${type === currentTypeValue ? 'selected' : ''}>${shortenErrorType(type)}</option>`;
-        });
-    }
+    // Render Error Types
+    selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
+    const seenTypes = new Set();
+    distinctErrorTypes.forEach(type => {
+        const short = shortenErrorType(type);
+        if (!seenTypes.has(short)) {
+            seenTypes.add(short);
+            selectType.innerHTML += `<option value="${short}" ${short === currentTypeValue ? 'selected' : ''}>${short}</option>`;
+        }
+    });
 }
 
-// DLT Summary Cards calculations
-function renderDltSummaryStats() {
-    let pending = 0;
-    let success = 0;
-    let failed = 0;
-
-    dltData.forEach(d => {
-        if (d.reprocessedSuccessfully) {
-            success++;
-        } else if (d.lastReprocessResult === 'IN_PROGRESS') {
-            // Treat in-progress as pending for stats or keep separate
-            pending++;
-        } else if (d.reprocessCount > 0) {
-            failed++;
-        } else {
-            pending++;
-        }
-    });
-
+// DLT Summary Cards counts from backend
+function renderDltSummaryStats(pending = 0, success = 0, failed = 0, total = 0) {
     document.getElementById('lbl-dlt-stat-pending').textContent = pending;
     document.getElementById('lbl-dlt-stat-success').textContent = success;
     document.getElementById('lbl-dlt-stat-failed').textContent = failed;
-    document.getElementById('lbl-dlt-stat-total').textContent = dltData.length;
+    document.getElementById('lbl-dlt-stat-total').textContent = total;
 }
 
-// Render DLT Console list (includes preservation of selections and detail expansions)
-function renderDltTable() {
+function renderDltTable(totalItems = 0, totalPages = 0) {
     const tbody = document.getElementById('tbody-dlt');
     if (!tbody) return;
     const chkAll = document.getElementById('chk-select-all');
-    
-    chkAll.checked = false;
-
-    const searchQuery = document.getElementById('input-search-dlt').value.toLowerCase().trim();
-    const msFilter = document.getElementById('select-filter-dlt-ms').value;
-    const topicFilter = document.getElementById('select-filter-dlt-topic').value;
-    const statusFilter = document.getElementById('select-filter-dlt-status').value;
-    const typeFilter = document.getElementById('select-filter-dlt-type').value;
-
-    const filteredDlt = dltData.filter(dlt => {
-        const matchesMs = !msFilter || dlt.microservice === msFilter;
-        const matchesTopic = !topicFilter || dlt.topic === topicFilter;
-        const matchesType = !typeFilter || dlt.errorType === typeFilter;
-        
-        let status = 'PENDING';
-        if (dlt.reprocessedSuccessfully) {
-            status = 'SUCCESS';
-        } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
-            status = 'IN_PROGRESS';
-        } else if (dlt.reprocessCount > 0) {
-            status = 'FAILED';
-        }
-        const matchesStatus = !statusFilter || status === statusFilter;
-
-        const searchStr = `${dlt.dltId} ${dlt.microservice || ''} ${dlt.topic || ''} ${dlt.controlSenseId || ''} ${dlt.errorMessage || ''} ${dlt.errorType || ''} ${dlt.originalValue || ''}`.toLowerCase();
-        const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
-
-        return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
-    });
+    if (chkAll) chkAll.checked = false;
 
     const lblSummary = document.getElementById('lbl-dlt-summary');
     if (lblSummary) {
-        lblSummary.textContent = `Mostrando ${filteredDlt.length} de ${dltData.length} errores`;
+        lblSummary.textContent = `Mostrando ${dltData.length} de ${totalItems} errores`;
     }
 
-    const totalItems = filteredDlt.length;
-    const totalPages = Math.ceil(totalItems / dltPageSize);
-    
     // Ensure current page is valid in case items count decreased
     if (dltCurrentPage > totalPages && totalPages > 0) {
         dltCurrentPage = totalPages;
@@ -2007,9 +2102,7 @@ function renderDltTable() {
         dltCurrentPage = 1;
     }
 
-    const startIndex = (dltCurrentPage - 1) * dltPageSize;
-    const endIndex = startIndex + dltPageSize;
-    const paginatedDlt = filteredDlt.slice(startIndex, endIndex);
+    const paginatedDlt = dltData;
 
     tbody.innerHTML = '';
 
@@ -2100,7 +2193,7 @@ function renderDltTable() {
     });
 
     const allChecked = paginatedDlt.every(d => selectedDltIds.has(d.dltId));
-    chkAll.checked = allChecked && paginatedDlt.length > 0;
+    if (chkAll) chkAll.checked = allChecked && paginatedDlt.length > 0;
 
     renderDltPagination(totalItems);
     updateDltBulkBar();
@@ -2209,7 +2302,7 @@ function renderDltPagination(totalItems) {
     document.getElementById('select-dlt-page-size').addEventListener('change', (e) => {
         dltPageSize = parseInt(e.target.value);
         dltCurrentPage = 1;
-        renderDltTable();
+        fetchDltList(false, false, false);
     });
 
     if (window.lucide) lucide.createIcons();
@@ -2218,7 +2311,7 @@ function renderDltPagination(totalItems) {
 // Global callback for changing pagination page
 window.changeDltPage = function(page) {
     dltCurrentPage = page;
-    renderDltTable();
+    fetchDltList(false, false, false);
 };
 
 // Toggle checkbox selection state
@@ -2320,25 +2413,25 @@ function renderDetailsRow(dltId, masterRowElement) {
 
 // Navigation filter wrappers
 window.filterDltByMs = function(msName) {
+    dltDataStale = false; // Prevent double fetch from tab click
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = msName;
-    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = '';
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
-    renderDltTable();
+    fetchDltList(true, false, false);
 };
 
 window.filterDltByTopic = function(topicName) {
+    dltDataStale = false; // Prevent double fetch from tab click
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
     document.getElementById('select-filter-dlt-ms').value = '';
-    populateDltDropdownFilters(false, true, false);
     document.getElementById('select-filter-dlt-topic').value = topicName;
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
-    renderDltTable();
+    fetchDltList(true, false, false);
 };
 
 // Individual reprocess call
@@ -2368,9 +2461,15 @@ window.triggerReprocessSingle = function(dltId, btn) {
                     }
                 }
                 // Don't wait for SSE, refresh instantly to reflect locally
+                const activeTab = document.querySelector('.menu-item.active');
+                const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 fetchGlobalMetrics();
                 fetchTopics();
-                fetchDltList();
+                if (isDltTabActive) {
+                    fetchDltList(true, false, false);
+                } else {
+                    dltDataStale = true;
+                }
             }, delay);
         })
         .catch(err => {
@@ -2424,9 +2523,15 @@ function reprocessBatch(requestPayload, btn) {
                 showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
             }
             // Don't wait for SSE, refresh instantly to reflect locally
+            const activeTab = document.querySelector('.menu-item.active');
+            const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
             fetchGlobalMetrics();
             fetchTopics();
-            fetchDltList();
+            if (isDltTabActive) {
+                fetchDltList(true, false, false);
+            } else {
+                dltDataStale = true;
+            }
         }, delay);
     })
     .catch(err => {
@@ -3885,64 +3990,60 @@ function clearLevelRunsLocalStorage() {
 }
 
 // Helpers for DLT errors filtering and export
-function getFilteredDltList() {
-    const searchQuery = document.getElementById('input-search-dlt')?.value.toLowerCase().trim() || '';
+window.exportFilteredDltErrors = async function() {
+    const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
     const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
     const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
     const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
     const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
 
-    return dltData.filter(dlt => {
-        const matchesMs = !msFilter || dlt.microservice === msFilter;
-        const matchesTopic = !topicFilter || dlt.topic === topicFilter;
-        const matchesType = !typeFilter || dlt.errorType === typeFilter;
-        
-        let status = 'PENDING';
-        if (dlt.reprocessedSuccessfully) {
-            status = 'SUCCESS';
-        } else if (dlt.lastReprocessResult === 'IN_PROGRESS') {
-            status = 'IN_PROGRESS';
-        } else if (dlt.reprocessCount > 0) {
-            status = 'FAILED';
+    try {
+        const params = new URLSearchParams({
+            page: 0,
+            size: 1000000,
+            microservice: msFilter,
+            topic: topicFilter,
+            status: statusFilter,
+            errorType: typeFilter,
+            search: searchQuery
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+        if (!response.ok) throw new Error('DLT list API error for export');
+        const json = await response.json();
+        const list = json.data?.items || [];
+
+        if (list.length === 0) {
+            showToast('Sin datos', 'No hay errores que exportar en la lista actual.', 'warning');
+            return;
         }
-        const matchesStatus = !statusFilter || status === statusFilter;
 
-        const searchStr = `${dlt.dltId} ${dlt.microservice || ''} ${dlt.topic || ''} ${dlt.controlSenseId || ''} ${dlt.errorMessage || ''} ${dlt.errorType || ''} ${dlt.originalValue || ''}`.toLowerCase();
-        const matchesSearch = !searchQuery || searchStr.includes(searchQuery);
+        let csvContent = '\uFEFF'; // UTF-8 BOM
+        csvContent += 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+        
+        list.forEach(item => {
+            const row = [
+                item.dltId,
+                `"${(item.microservice || '').replace(/"/g, '""')}"`,
+                `"${(item.topic || '').replace(/"/g, '""')}"`,
+                `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                `"${(item.errorType || '').replace(/"/g, '""')}"`,
+                `"${(item.errorMessage || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
+                item.reprocessCount,
+                item.reprocessedSuccessfully,
+                `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
+                `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
+            ];
+            csvContent += row.join(',') + '\n';
+        });
 
-        return matchesMs && matchesTopic && matchesStatus && matchesSearch && matchesType;
-    });
-}
-
-window.exportFilteredDltErrors = function() {
-    const list = getFilteredDltList();
-    if (list.length === 0) {
-        showToast('Sin datos', 'No hay errores que exportar en la lista actual.', 'warning');
-        return;
+        downloadFile(csvContent, 'dlt_errors_filtered_export.csv', 'text/csv;charset=utf-8;');
+        showToast('Exportación Exitosa', `Se exportaron ${list.length} errores DLT a CSV.`, 'success');
+        logAction(`Exportados ${list.length} errores DLT filtrados a archivo CSV.`);
+    } catch (error) {
+        console.error('Failed to export filtered DLT errors:', error);
+        showToast('Error de Exportación', 'No se pudieron recuperar los errores filtrados para la exportación.', 'error');
     }
-
-    let csvContent = '\uFEFF'; // UTF-8 BOM
-    csvContent += 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
-    
-    list.forEach(item => {
-        const row = [
-            item.dltId,
-            `"${(item.microservice || '').replace(/"/g, '""')}"`,
-            `"${(item.topic || '').replace(/"/g, '""')}"`,
-            `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
-            `"${(item.errorType || '').replace(/"/g, '""')}"`,
-            `"${(item.errorMessage || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
-            item.reprocessCount,
-            item.reprocessedSuccessfully,
-            `"${(item.lastReprocessResult || '').replace(/"/g, '""')}"`,
-            `"${(item.originalValue || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`
-        ];
-        csvContent += row.join(',') + '\n';
-    });
-
-    downloadFile(csvContent, 'dlt_errors_filtered_export.csv', 'text/csv;charset=utf-8;');
-    showToast('Exportación Exitosa', `Se exportaron ${list.length} errores DLT a CSV.`, 'success');
-    logAction(`Exportados ${list.length} errores DLT filtrados a archivo CSV.`);
 };
 
 // Helpers for Level Summary runs export

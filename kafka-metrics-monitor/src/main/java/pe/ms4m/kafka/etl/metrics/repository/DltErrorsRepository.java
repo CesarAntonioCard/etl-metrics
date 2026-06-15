@@ -1,5 +1,6 @@
 package pe.ms4m.kafka.etl.metrics.repository;
 
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -12,7 +13,16 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long> {
+public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>, JpaSpecificationExecutor<DltErrorEntity> {
+
+    @Query("SELECT DISTINCT d.microserviceName FROM DltErrorEntity d WHERE d.microserviceName IS NOT NULL ORDER BY d.microserviceName")
+    List<String> findDistinctMicroservices();
+
+    @Query("SELECT DISTINCT d.topicName FROM DltErrorEntity d WHERE (:microservice IS NULL OR :microservice = '' OR d.microserviceName = :microservice) AND d.topicName IS NOT NULL ORDER BY d.topicName")
+    List<String> findDistinctTopics(@Param("microservice") String microservice);
+
+    @Query("SELECT DISTINCT d.errorType FROM DltErrorEntity d WHERE d.errorType IS NOT NULL ORDER BY d.errorType")
+    List<String> findDistinctErrorTypes();
 
     List<DltErrorEntity> findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(String topicName);
 
@@ -25,6 +35,14 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
             "d.lastReprocessedAt = CURRENT_TIMESTAMP " +
             "WHERE d.id = :dltId")
     void updateReprocessStatus(@Param("dltId") Long dltId, @Param("result") String result, @Param("reprocessedSuccessfully") boolean reprocessedSuccessfully);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE DltErrorEntity d SET d.reprocessedSuccessfully = :reprocessedSuccessfully, " +
+            "d.lastReprocessResult = :result, " +
+            "d.lastReprocessedAt = CURRENT_TIMESTAMP " +
+            "WHERE d.id IN :dltIds")
+    void updateReprocessStatusBatch(@Param("dltIds") List<Long> dltIds, @Param("result") String result, @Param("reprocessedSuccessfully") boolean reprocessedSuccessfully);
 
     @Modifying
     @Transactional
@@ -49,4 +67,6 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     List<DltErrorEntity> findByMicroserviceNameAndTopicNameOrderByOccurredAtDesc(String microserviceName, String topicName);
     List<DltErrorEntity> findByMicroserviceNameOrderByOccurredAtDesc(String microserviceName);
     List<DltErrorEntity> findAllByOrderByOccurredAtDesc();
+
+    boolean existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(String microserviceName, String lastReprocessResult);
 }

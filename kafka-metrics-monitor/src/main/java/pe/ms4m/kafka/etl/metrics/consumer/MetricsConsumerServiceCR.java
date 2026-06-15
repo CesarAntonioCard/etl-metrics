@@ -17,6 +17,7 @@ import pe.ms4m.kafka.etl.metrics.service.SseService;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.*;
 
 @Component
 @RequiredArgsConstructor
@@ -26,183 +27,272 @@ public class MetricsConsumerServiceCR {
     private final MicroserviceTopicMetricsRepository metricsRepository;
     private final DltErrorsRepository dltErrorsRepository;
     private final SseService sseService;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper;
 
     @KafkaListener(topics = "metrics.received", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeReceived(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    public void consumeReceived(List<ConsumerRecord<String, String>> records, Acknowledgment ack) {
         try {
-            try {
-                String value = record.value();
+            Map<String, Long> batchCounts = new HashMap<>();
+            Map<String, String> keyToMicroservice = new HashMap<>();
+            Map<String, String> keyToTopic = new HashMap<>();
+            Map<String, String> keyToHeader = new HashMap<>();
 
-                // Log JSON raw
-                log.info("RAW JSON RECEIVED: {}", value);
+            for (ConsumerRecord<String, String> record : records) {
+                try {
+                    String value = record.value();
+                    String cleanedValue = value;
+                    if (value != null && value.startsWith("\"") && value.endsWith("\"")) {
+                        cleanedValue = value.substring(1, value.length() - 1);
+                        cleanedValue = cleanedValue.replace("\\\"", "\"");
+                    }
 
-                String cleanedValue = value;
-                if (value != null && value.startsWith("\"") && value.endsWith("\"")) {
-                    cleanedValue = value.substring(1, value.length() - 1);
-                    cleanedValue = cleanedValue.replace("\\\"", "\"");
-                    log.debug("Cleaned JSON: {}", cleanedValue);
+                    JsonNode node = mapper.readTree(cleanedValue);
+
+                    String originalTypeHeaderIdSave = null;
+                    Header originalTypeHeaderIdReceived = record.headers().lastHeader("__OriginalTypeId__");
+                    if (originalTypeHeaderIdReceived != null) {
+                        originalTypeHeaderIdSave = new String(originalTypeHeaderIdReceived.value());
+                    }
+
+                    String microservice = node.has("microservice") ? node.get("microservice").asText() : "MISSING";
+                    String topic = node.has("topic") ? node.get("topic").asText() : "MISSING";
+
+                    String key = microservice + "|" + topic + "|" + (originalTypeHeaderIdSave != null ? originalTypeHeaderIdSave : "");
+                    batchCounts.merge(key, 1L, Long::sum);
+                    keyToMicroservice.put(key, microservice);
+                    keyToTopic.put(key, topic);
+                    keyToHeader.put(key, originalTypeHeaderIdSave);
+
+                } catch (Exception e) {
+                    log.error("Error parsing received event in batch loop: {}", e.getMessage(), e);
                 }
-
-                JsonNode node = mapper.readTree(cleanedValue);
-
-                // Verify if there is a dlt-id header
-                String originalTypeHeaderIdSave = null;
-                Header originalTypeHeaderIdReceived = record.headers().lastHeader("__OriginalTypeId__");
-                if (originalTypeHeaderIdReceived != null) {
-                    originalTypeHeaderIdSave = new String(originalTypeHeaderIdReceived.value());
-                }
-
-                // Verify if fields are available
-                log.info("Fields in JSON: {}", node.fieldNames());
-
-                String microservice = node.has("microservice") ? node.get("microservice").asText() : "MISSING";
-                String topic = node.has("topic") ? node.get("topic").asText() : "MISSING";
-
-                log.info("Parsed: microservice={}, topic={}", microservice, topic);
-
-                metricsRepository.incrementReceived(microservice, topic, originalTypeHeaderIdSave);
-                sseService.broadcast("received", microservice);
-                ack.acknowledge();
-
-            } catch (Exception e) {
-                log.error("Error processing received event: {}", e.getMessage(), e);
             }
 
+            batchCounts.forEach((key, count) -> {
+                String microservice = keyToMicroservice.get(key);
+                String topic = keyToTopic.get(key);
+                String header = keyToHeader.get(key);
+                try {
+                    log.debug("Received batch increment: microservice={}, topic={}, count={}", microservice, topic, count);
+                    metricsRepository.incrementReceivedBatch(microservice, topic, count, header);
+                } catch (Exception e) {
+                    log.error("Error incrementing received batch in DB: {}", e.getMessage(), e);
+                }
+            });
+
+            Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
+            for (String microservice : uniqueMicroservices) {
+                sseService.broadcast("received", microservice);
+            }
+
+            ack.acknowledge();
+
         } catch (Exception e) {
-            log.error("Error processing received event: {}", e.getMessage(), e);
+            log.error("Error processing received batch: {}", e.getMessage(), e);
         }
     }
 
     @KafkaListener(topics = "metrics.success", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeSuccess(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    public void consumeSuccess(List<ConsumerRecord<String, String>> records, Acknowledgment ack) {
         try {
+            Map<String, Long> batchCounts = new HashMap<>();
+            Map<String, String> keyToMicroservice = new HashMap<>();
+            Map<String, String> keyToTopic = new HashMap<>();
+            Map<String, String> keyToHeader = new HashMap<>();
 
-            String value = record.value();
-            JsonNode node = mapper.readTree(value);
+            List<Long> dltIdsToSuccess = new ArrayList<>();
+            Set<String> reprocessCountTopics = new HashSet<>();
 
-            String microservice = node.get("microservice").asText();
-            String topic = node.get("topic").asText();
-            Long processingTimeMs = node.get("processingTimeMs").asLong();
+            for (ConsumerRecord<String, String> record : records) {
+                try {
+                    String value = record.value();
+                    JsonNode node = mapper.readTree(value);
 
-            log.debug("Success event: microservice={}, topic={}, time={}ms",
-                    microservice, topic, processingTimeMs);
+                    String microservice = node.get("microservice").asText();
+                    String topic = node.get("topic").asText();
 
-            // Verify if there is a dlt-id header
-            String originalTypeHeaderId = null;
-            Header typeHeaderId = record.headers().lastHeader("__OriginalTypeId__");
-            if (typeHeaderId != null) {
-                originalTypeHeaderId =new String(typeHeaderId.value());
+                    String originalTypeHeaderId = null;
+                    Header typeHeaderId = record.headers().lastHeader("__OriginalTypeId__");
+                    if (typeHeaderId != null) {
+                        originalTypeHeaderId = new String(typeHeaderId.value());
+                    }
+
+                    String key = microservice + "|" + topic + "|" + (originalTypeHeaderId != null ? originalTypeHeaderId : "");
+                    batchCounts.merge(key, 1L, Long::sum);
+                    keyToMicroservice.put(key, microservice);
+                    keyToTopic.put(key, topic);
+                    keyToHeader.put(key, originalTypeHeaderId);
+
+                    Header dltIdHeader = record.headers().lastHeader("dlt-id");
+                    if (dltIdHeader != null) {
+                        Long dltId = Long.valueOf(new String(dltIdHeader.value()));
+                        dltIdsToSuccess.add(dltId);
+                        reprocessCountTopics.add(topic);
+                    }
+
+                } catch (Exception e) {
+                    log.error("Error parsing success event in batch loop: {}", e.getMessage(), e);
+                }
             }
 
-            // Increment counter success
-            metricsRepository.incrementSuccess(microservice, topic, originalTypeHeaderId);
-            sseService.broadcast("success", microservice);
+            batchCounts.forEach((key, count) -> {
+                String microservice = keyToMicroservice.get(key);
+                String topic = keyToTopic.get(key);
+                String header = keyToHeader.get(key);
+                try {
+                    log.debug("Success batch increment: microservice={}, topic={}, count={}", microservice, topic, count);
+                    metricsRepository.incrementSuccessBatch(microservice, topic, count, header);
+                } catch (Exception e) {
+                    log.error("Error incrementing success batch in DB: {}", e.getMessage(), e);
+                }
+            });
 
-            // Verify if there is a dlt-id header
-            Long dltId;
-            Header dltIdHeader = record.headers().lastHeader("dlt-id");
-            if (dltIdHeader != null) {
-                dltId = Long.valueOf(new String(dltIdHeader.value()));
-                log.info("SUCCESS with dlt-id header: {}", dltId);
+            if (!dltIdsToSuccess.isEmpty()) {
+                try {
+                    log.info("Updating success batch for DLT IDs: {}", dltIdsToSuccess);
+                    dltErrorsRepository.updateReprocessStatusBatch(dltIdsToSuccess, "SUCCESS", true);
+                } catch (Exception e) {
+                    log.error("Error updating reprocess status batch in DB: {}", e.getMessage(), e);
+                }
+            }
 
-                // Update reprocess status
-                dltErrorsRepository.updateReprocessStatus(dltId, "SUCCESS", true);
+            for (String topic : reprocessCountTopics) {
+                try {
+                    metricsRepository.incrementSuccessReprocessCount(topic);
+                } catch (Exception e) {
+                    log.error("Error incrementing success reprocess count: {}", e.getMessage(), e);
+                }
+            }
 
-                // Increment success reprocess count
-                metricsRepository.incrementSuccessReprocessCount(topic);
+            Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
+            for (String microservice : uniqueMicroservices) {
+                sseService.broadcast("success", microservice);
             }
 
             ack.acknowledge();
 
         } catch (Exception e) {
-            log.error("Error processing success event: {}", e.getMessage(), e);
+            log.error("Error processing success batch: {}", e.getMessage(), e);
         }
     }
 
     @KafkaListener(topics = "metrics.dlt", concurrency = "3", containerFactory = "kafkaListenerContainerFactory")
-    public void consumeDLT(ConsumerRecord<String, String> record, Acknowledgment ack) {
+    public void consumeDLT(List<ConsumerRecord<String, String>> records, Acknowledgment ack) {
         try {
+            List<DltErrorEntity> errorsToSave = new ArrayList<>();
+            Map<String, Long> batchDltCounts = new HashMap<>(); // key -> count
+            Map<String, String> keyToMicroservice = new HashMap<>();
+            Map<String, String> keyToTopic = new HashMap<>();
+            Map<String, String> keyToHeader = new HashMap<>();
 
-            String value = record.value();
-            JsonNode node = mapper.readTree(value);
+            for (ConsumerRecord<String, String> record : records) {
+                try {
+                    String value = record.value();
+                    JsonNode node = mapper.readTree(value);
 
-            String microservice = node.get("microservice").asText();
-            String topic = node.get("topic").asText();
-            String errorType = node.get("errorType").asText();
-            String errorMessage = node.get("errorMessage").asText();
-            errorType = errorType != null && errorType.length() > 700 ? errorType.substring(0, 699) : errorType;
-            boolean printTextCSId = node.get("printTextCSId").asBoolean();
-            String valueRowC4MIdentifier = node.has("controlSenseId") ? node.get("controlSenseId").asText() : null;
-            long timestamp = node.get("timestamp").asLong();
+                    String microservice = node.get("microservice").asText();
+                    String topic = node.get("topic").asText();
+                    String errorType = node.get("errorType").asText();
+                    String errorMessage = node.get("errorMessage").asText();
+                    errorType = errorType != null && errorType.length() > 700 ? errorType.substring(0, 699) : errorType;
+                    boolean printTextCSId = node.get("printTextCSId").asBoolean();
+                    String valueRowC4MIdentifier = node.has("controlSenseId") ? node.get("controlSenseId").asText() : null;
+                    long timestamp = node.get("timestamp").asLong();
 
-            log.warn("DLT event: microservice={}, topic={}, errorType={}, csid={}",
-                    microservice, topic, errorType, valueRowC4MIdentifier);
+                    log.warn("DLT event: microservice={}, topic={}, errorType={}, csid={}",
+                            microservice, topic, errorType, valueRowC4MIdentifier);
 
-            // Extract original value
-            JsonNode originalValueNode = node.get("originalValue");
-            String originalValue = originalValueNode != null ? mapper.writeValueAsString(originalValueNode) : null;
+                    JsonNode originalValueNode = node.get("originalValue");
+                    String originalValue = originalValueNode != null ? mapper.writeValueAsString(originalValueNode) : null;
 
-            // Get original type header id
-            String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
+                    String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
 
-            // Validate if there is a dlt-id header
-            Long originalDltId = null;
-            Integer reprocessCount = 0;
-            Header dltIdHeader = record.headers().lastHeader("dlt-id");
-            if (dltIdHeader != null) {
-                originalDltId = Long.valueOf(new String(dltIdHeader.value()));
-                log.warn("DLT event with dlt-id header: {} -> marking original as FAILED", originalDltId);
+                    Long originalDltId = null;
+                    Integer reprocessCount = 0;
+                    Header dltIdHeader = record.headers().lastHeader("dlt-id");
+                    if (dltIdHeader != null) {
+                        originalDltId = Long.valueOf(new String(dltIdHeader.value()));
+                        log.warn("DLT event with dlt-id header: {} -> marking original as FAILED", originalDltId);
+                        reprocessCount = dltErrorsRepository.findReprocessCountById(originalDltId).orElse(0);
+                    } else {
+                        String key = microservice + "|" + topic + "|" + (originalTypeHeaderId != null ? originalTypeHeaderId : "");
+                        batchDltCounts.merge(key, 1L, Long::sum);
+                        keyToMicroservice.put(key, microservice);
+                        keyToTopic.put(key, topic);
+                        keyToHeader.put(key, originalTypeHeaderId);
+                    }
 
-                // Update reprocess status
-                reprocessCount = dltErrorsRepository.findReprocessCountById(originalDltId).orElse(0);
+                    String keyCSIDPrinted = printTextCSId ? "csid" : valueRowC4MIdentifier != null ? "csid2" : "null";
+                    String formattedMessage = String.format("[%s] [%s: %s] %s",
+                            microservice,
+                            keyCSIDPrinted,
+                            valueRowC4MIdentifier != null ? valueRowC4MIdentifier : "null",
+                            errorMessage
+                    );
 
-            } else {
-                // Increment counter DLT (original)
-                metricsRepository.incrementDlt(microservice, topic, originalTypeHeaderId);
+                    DltErrorEntity error = DltErrorEntity.builder()
+                            .id(originalDltId)
+                            .microserviceName(microservice)
+                            .topicName(topic)
+                            .errorType(errorType)
+                            .errorMessage(formattedMessage)
+                            .controlSenseId(valueRowC4MIdentifier)
+                            .originalTypeHeaderId(originalTypeHeaderId)
+                            .originalValue(originalValue)
+                            .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
+                            .reprocessCount(reprocessCount)
+                            .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
+                            .reprocessedSuccessfully(false)
+                            .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
+                            .build();
+
+                    errorsToSave.add(error);
+
+                } catch (Exception e) {
+                    log.error("Error parsing DLT event in batch loop: {}", e.getMessage(), e);
+                }
             }
 
-            String keyCSIDPrinted = printTextCSId ? "csid" : valueRowC4MIdentifier != null ? "csid2" : "null";
-            // Format message with microservice and csid
-            String formattedMessage = String.format("[%s] [%s: %s] %s",
-                    microservice,
-                    keyCSIDPrinted,
-                    valueRowC4MIdentifier != null ? valueRowC4MIdentifier : "null",
-                    errorMessage
-            );
+            if (!errorsToSave.isEmpty()) {
+                try {
+                    List<DltErrorEntity> savedErrors = dltErrorsRepository.saveAll(errorsToSave);
+                    for (DltErrorEntity saved : savedErrors) {
+                        if (saved.getErrorMessage() != null && !saved.getErrorMessage().startsWith("[dtl-id:")) {
+                            String errorMessageUpdated = String.format("[dtl-id: %s] %s", saved.getId(), saved.getErrorMessage());
+                            saved.setErrorMessage(errorMessageUpdated);
+                        }
+                    }
+                    dltErrorsRepository.saveAll(savedErrors);
+                } catch (Exception e) {
+                    log.error("Error saving DLT entities batch: {}", e.getMessage(), e);
+                }
+            }
 
-            // Save individual error
-            DltErrorEntity error = DltErrorEntity.builder()
-                    .id(originalDltId)
-                    .microserviceName(microservice)
-                    .topicName(topic)
-                    .errorType(errorType)
-                    .errorMessage(formattedMessage)
-                    .controlSenseId(valueRowC4MIdentifier)
-                    .occurredAt(LocalDateTime.ofInstant(
-                            Instant.ofEpochMilli(timestamp),
-                            ZoneId.systemDefault()))
-                    .originalTypeHeaderId(originalTypeHeaderId)
-                    .originalValue(originalValue)
-                    .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
-                    .reprocessCount(reprocessCount)
-                    .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
-                    .reprocessedSuccessfully(false)
-                    .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
-                    .build();
+            batchDltCounts.forEach((key, count) -> {
+                String microservice = keyToMicroservice.get(key);
+                String topic = keyToTopic.get(key);
+                String header = keyToHeader.get(key);
+                try {
+                    metricsRepository.incrementDltBatch(microservice, topic, count, header);
+                } catch (Exception e) {
+                    log.error("Error incrementing DLT batch count: {}", e.getMessage(), e);
+                }
+            });
 
-            DltErrorEntity errorDLTSaved = dltErrorsRepository.save(error);
-
-            // Update dltId in message only if is new record
-            String errorMessageUpdated =  String.format("[dtl-id: %s] %s", errorDLTSaved.getId(), errorDLTSaved.getErrorMessage());
-            errorDLTSaved.setErrorMessage(errorMessageUpdated);
-            dltErrorsRepository.save(errorDLTSaved);
-            sseService.broadcast("dlt", microservice);
+            Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
+            if (uniqueMicroservices.isEmpty()) {
+                for (DltErrorEntity error : errorsToSave) {
+                    uniqueMicroservices.add(error.getMicroserviceName());
+                }
+            }
+            for (String microservice : uniqueMicroservices) {
+                sseService.broadcast("dlt", microservice);
+            }
 
             ack.acknowledge();
 
         } catch (Exception e) {
-            log.error("Error processing DLT event: {}", e.getMessage(), e);
+            log.error("Error processing DLT batch: {}", e.getMessage(), e);
         }
     }
 }

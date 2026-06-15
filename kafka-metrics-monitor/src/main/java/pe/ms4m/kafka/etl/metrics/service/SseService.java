@@ -119,9 +119,6 @@ public class SseService {
 
             final GlobalMetricsDTO globalMetrics = metricsQueryService.getGlobalMetrics();
             final ResponseTopicsDTO topics = metricsQueryService.getAllTopics();
-            final List<DltStatusDTO> dltList = (hasDlt || hasReprocess || hasReset) 
-                    ? metricsQueryService.getDltErrors(null, null) 
-                    : null;
 
             // Broadcast the batches to all emitters asynchronously
             broadcastExecutor.submit(() -> {
@@ -133,7 +130,7 @@ public class SseService {
                             payload.put("global", globalMetrics);
                             payload.put("topics", topics);
                             if ("dlt".equals(eventName) || "reprocess".equals(eventName) || "reset".equals(eventName)) {
-                                payload.put("dlt", dltList);
+                                payload.put("dltUpdated", true);
                             }
                             
                             // Manually serialize to JSON string to ensure JSR-310 dates are formatted correctly
