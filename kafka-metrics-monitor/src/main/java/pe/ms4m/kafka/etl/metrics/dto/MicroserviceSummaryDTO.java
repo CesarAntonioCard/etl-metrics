@@ -21,4 +21,5 @@ public class MicroserviceSummaryDTO {
     private Long msgPending;
     private Double successRate;
     private Boolean reprocessing;
+    private Long lastMessageTimestamp;
 }

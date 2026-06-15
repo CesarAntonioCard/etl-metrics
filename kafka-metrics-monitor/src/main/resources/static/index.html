@@ -103,6 +103,10 @@
                             <button id="btn-edit-level" class="btn btn-secondary btn-sm" type="button" title="Editar Nombre del Nivel Seleccionado" style="padding: 8px; border-radius: 8px;">
                                 <i data-lucide="edit" style="width: 14px; height: 14px;"></i>
                             </button>
+                            <select id="select-duration-filter" class="select-custom" style="min-width: 150px;" title="Filtro para medición de tiempo real">
+                                <option value="TODOS">Todos los tópicos</option>
+                                <option value="READ">Solo tópicos 'read'</option>
+                            </select>
                         </div>
                         <div class="add-level-input-group">
                             <input type="text" id="input-new-level" placeholder="Escribe nuevo nivel..." class="input-custom" />
@@ -129,6 +133,10 @@
                         <div class="live-info-item">
                             <span class="live-info-label">DURACIÓN:</span>
                             <span id="txt-live-duration" class="live-info-val text-warning">0s</span>
+                        </div>
+                        <div class="live-info-item">
+                            <span class="live-info-label">DURACIÓN REAL:</span>
+                            <span id="txt-live-real-duration" class="live-info-val text-success">0s</span>
                         </div>
                         <div class="live-info-item">
                             <span class="live-info-label">RECIBIDOS:</span>
@@ -434,6 +442,8 @@
                                     <th class="sortable" data-sort-key="startTime" style="cursor: pointer; user-select: none;">Fecha y Hora de Inicio <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th class="sortable" data-sort-key="endTime" style="cursor: pointer; user-select: none;">Hora de Término <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th class="sortable" data-sort-key="duration" style="cursor: pointer; user-select: none;">Duración Total <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="realDuration" style="cursor: pointer; user-select: none;">Duración Real <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="topicFilter" style="cursor: pointer; user-select: none;">Filtro de Lectura <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th class="sortable" data-sort-key="totalReceived" style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th class="sortable" data-sort-key="totalSuccess" style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th class="sortable" data-sort-key="totalDlt" style="cursor: pointer; user-select: none;">DLTs <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>

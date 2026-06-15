@@ -59,44 +59,62 @@ public interface MicroserviceTopicMetricsRepository extends JpaRepository<Micros
     @Modifying
     @Transactional
     @Query(value = """
-    INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, received_count, last_updated, original_type_header_id)
-    VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+    INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, received_count, last_updated, original_type_header_id, last_message_timestamp)
+    VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId, :lastMessageTimestamp)
     ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
         received_count = "METRICS"."microservice_topic_metrics".received_count + :count,
-        last_updated = NOW()
+        last_updated = NOW(),
+        last_message_timestamp = CASE
+            WHEN :lastMessageTimestamp IS NOT NULL AND ( "METRICS"."microservice_topic_metrics".last_message_timestamp IS NULL OR :lastMessageTimestamp > "METRICS"."microservice_topic_metrics".last_message_timestamp )
+            THEN :lastMessageTimestamp
+            ELSE "METRICS"."microservice_topic_metrics".last_message_timestamp
+        END
     """, nativeQuery = true)
     void incrementReceivedBatch(@Param("microserviceName") String microserviceName,
                                 @Param("topicName") String topicName,
                                 @Param("count") long count,
-                                @Param("originalTypeHeaderId") String originalTypeHeaderId);
+                                @Param("originalTypeHeaderId") String originalTypeHeaderId,
+                                @Param("lastMessageTimestamp") Long lastMessageTimestamp);
 
     @Modifying
     @Transactional
     @Query(value = """
-        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, success_count, last_updated, original_type_header_id)
-        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, success_count, last_updated, original_type_header_id, last_message_timestamp)
+        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId, :lastMessageTimestamp)
         ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
             success_count = "METRICS"."microservice_topic_metrics".success_count + :count,
-            last_updated = NOW()
+            last_updated = NOW(),
+            last_message_timestamp = CASE
+                WHEN :lastMessageTimestamp IS NOT NULL AND ( "METRICS"."microservice_topic_metrics".last_message_timestamp IS NULL OR :lastMessageTimestamp > "METRICS"."microservice_topic_metrics".last_message_timestamp )
+                THEN :lastMessageTimestamp
+                ELSE "METRICS"."microservice_topic_metrics".last_message_timestamp
+            END
         """, nativeQuery = true)
     void incrementSuccessBatch(@Param("microserviceName") String microserviceName,
                                @Param("topicName") String topicName,
                                @Param("count") long count,
-                               @Param("originalTypeHeaderId") String originalTypeHeaderId);
+                               @Param("originalTypeHeaderId") String originalTypeHeaderId,
+                               @Param("lastMessageTimestamp") Long lastMessageTimestamp);
 
     @Modifying
     @Transactional
     @Query(value = """
-        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, dlt_count, last_updated, original_type_header_id)
-        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId)
+        INSERT INTO "METRICS"."microservice_topic_metrics" (microservice_name, topic_name, dlt_count, last_updated, original_type_header_id, last_message_timestamp)
+        VALUES (:microserviceName, :topicName, :count, NOW(), :originalTypeHeaderId, :lastMessageTimestamp)
         ON CONFLICT (microservice_name, topic_name) DO UPDATE SET
             dlt_count = "METRICS"."microservice_topic_metrics".dlt_count + :count,
-            last_updated = NOW()
+            last_updated = NOW(),
+            last_message_timestamp = CASE
+                WHEN :lastMessageTimestamp IS NOT NULL AND ( "METRICS"."microservice_topic_metrics".last_message_timestamp IS NULL OR :lastMessageTimestamp > "METRICS"."microservice_topic_metrics".last_message_timestamp )
+                THEN :lastMessageTimestamp
+                ELSE "METRICS"."microservice_topic_metrics".last_message_timestamp
+            END
         """, nativeQuery = true)
     void incrementDltBatch(@Param("microserviceName") String microserviceName,
                            @Param("topicName") String topicName,
                            @Param("count") long count,
-                           @Param("originalTypeHeaderId") String originalTypeHeaderId);
+                           @Param("originalTypeHeaderId") String originalTypeHeaderId,
+                           @Param("lastMessageTimestamp") Long lastMessageTimestamp);
 
     @Query(value = """
         SELECT * FROM "METRICS"."microservice_topic_metrics"

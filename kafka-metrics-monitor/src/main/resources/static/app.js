@@ -1735,6 +1735,35 @@ function renderMicroservicesView() {
             statusBadgeClass = 'badge-pulsing-warning';
         }
 
+        const runToUse = activeLevelRun || (levelRuns.length > 0 ? levelRuns[0] : null);
+        let msDurationLabel = 'Duración Real';
+        let msDurationValue = '0s';
+        if (runToUse) {
+            msDurationLabel = 'Duración Real';
+            if (ms.lastMessageTimestamp && ms.lastMessageTimestamp >= parseDate(runToUse.startTime).getTime()) {
+                const msRealDurationSecs = Math.round((ms.lastMessageTimestamp - parseDate(runToUse.startTime).getTime()) / 1000);
+                msDurationValue = formatDurationSecs(msRealDurationSecs);
+            } else {
+                msDurationValue = '0s';
+            }
+        } else {
+            msDurationLabel = 'Duración Real';
+            msDurationValue = '0s';
+        }
+
+        let isRealDurationActive = false;
+        if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
+            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            if (timeSinceLastMsg <= 5000) {
+                isRealDurationActive = true;
+            }
+        }
+
+        let msDurationColor = 'var(--success)';
+        if (isRealDurationActive) {
+            msDurationColor = 'var(--warning)';
+        }
+
         card.innerHTML = `
             <div class="ms-card-header">
                 <div class="ms-name-section">
@@ -1756,13 +1785,17 @@ function renderMicroservicesView() {
                     <span class="ms-stat-label">Pendientes</span>
                     <span class="ms-stat-value">${formatNum(ms.msgPending)}</span>
                 </div>
-                <div class="ms-stat-item" style="grid-column: span 2;">
+                <div class="ms-stat-item">
                     <span class="ms-stat-label">Éxito Rate</span>
                     <span class="ms-stat-value" style="color: ${rate >= 95 ? 'var(--success)' : (rate >= 80 ? 'var(--warning)' : 'var(--danger)')}">${rate.toFixed(1)}%</span>
                 </div>
-                <div class="ms-stat-item" style="grid-column: span 1;">
+                <div class="ms-stat-item">
                     <span class="ms-stat-label">DLT Restante</span>
                     <span class="ms-stat-value" style="color: ${dltCount > 0 ? 'var(--danger)' : 'var(--text-muted)'}">${formatNum(dltCount)}</span>
+                </div>
+                <div class="ms-stat-item">
+                    <span class="ms-stat-label">${msDurationLabel}</span>
+                    <span class="ms-stat-value ms-real-duration-value" style="color: ${msDurationColor};">${msDurationValue}</span>
                 </div>
             </div>
             <div style="display: flex; flex-direction: column; gap: 8px;">
@@ -2615,10 +2648,22 @@ function formatNum(num) {
     return (num || 0).toLocaleString();
 }
 
+function parseDate(dateVal) {
+    if (!dateVal) return null;
+    if (dateVal instanceof Date) return dateVal;
+    let d = dateVal;
+    if (typeof d === 'string') {
+        if (d.includes('T') && !d.endsWith('Z') && !d.includes('+') && !d.match(/-\d{2}:\d{2}$/)) {
+            d = d + 'Z';
+        }
+    }
+    return new Date(d);
+}
+
 function formatDatetime(dtString) {
     try {
-        const date = new Date(dtString);
-        if (isNaN(date.getTime())) return dtString;
+        const date = parseDate(dtString);
+        if (!date || isNaN(date.getTime())) return dtString;
         return date.toLocaleString();
     } catch(e) {
         return dtString;
@@ -2865,7 +2910,29 @@ function startActiveLevelTimer() {
                 if (durationEl) {
                     durationEl.textContent = formatDurationSecs(elapsed);
                 }
-                
+
+                // Dynamically update real duration color class based on message age
+                const liveRealDuration = document.getElementById('txt-live-real-duration');
+                const msRealDurSpans = document.querySelectorAll('.ms-real-duration-value');
+                let realDurationClass = 'live-info-val text-success';
+                let msDurationColorVal = 'var(--success)';
+
+                if (globalMetricsData && globalMetricsData.lastMessageTimestamp) {
+                    const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+                    if (timeSinceLastMsg <= 5000) {
+                        realDurationClass = 'live-info-val text-warning';
+                        msDurationColorVal = 'var(--warning)';
+                    }
+                }
+
+                if (liveRealDuration) {
+                    liveRealDuration.className = realDurationClass;
+                }
+                msRealDurSpans.forEach(span => {
+                    span.style.color = msDurationColorVal;
+                });
+
+
                 // Update table cell in level summary if it is currently displayed
                 const tableRowDurationCell = document.getElementById(`duration-val-${activeLevelRun.id}`);
                 if (tableRowDurationCell) {
@@ -3022,6 +3089,8 @@ function startLevelEmission(levelName) {
 
     // Create new run
     const startTime = new Date();
+    const filterEl = document.getElementById('select-duration-filter');
+    const topicFilter = filterEl ? filterEl.value : 'TODOS';
     activeLevelRun = {
         id: Date.now(),
         level: levelName,
@@ -3033,7 +3102,10 @@ function startLevelEmission(levelName) {
         lastUpdated: startTime.toISOString(),
         totalReceived: globalMetricsData ? (globalMetricsData.totalMsgReceived || 0) : 0,
         totalSuccess: globalMetricsData ? (globalMetricsData.totalMsgSuccessfully || 0) : 0,
-        totalDlt: globalMetricsData ? (globalMetricsData.totalMsgDLQRemaining || 0) : 0
+        totalDlt: globalMetricsData ? (globalMetricsData.totalMsgDLQRemaining || 0) : 0,
+        topicFilter: topicFilter,
+        realEndTime: null,
+        realDuration: 0
     };
 
     levelRuns.unshift(activeLevelRun);
@@ -3092,9 +3164,20 @@ function updateLiveInfoPanel() {
     const liveLevelName = document.getElementById('txt-live-level-name');
     const liveStartTime = document.getElementById('txt-live-start-time');
     const liveDuration = document.getElementById('txt-live-duration');
+    const liveRealDuration = document.getElementById('txt-live-real-duration');
     const liveReceived = document.getElementById('txt-live-received');
     const liveSuccess = document.getElementById('txt-live-success');
     const liveDlt = document.getElementById('txt-live-dlt');
+
+    const filterEl = document.getElementById('select-duration-filter');
+    if (filterEl) {
+        if (activeLevelRun) {
+            filterEl.disabled = true;
+            filterEl.value = activeLevelRun.topicFilter || 'TODOS';
+        } else {
+            filterEl.disabled = false;
+        }
+    }
 
     if (!liveInfoPanel) return;
 
@@ -3106,10 +3189,27 @@ function updateLiveInfoPanel() {
         }
         if (liveLevelName) liveLevelName.textContent = activeLevelRun.versionName;
         if (liveStartTime) {
-            const date = new Date(activeLevelRun.startTime);
+            const date = parseDate(activeLevelRun.startTime);
             liveStartTime.textContent = date.toTimeString().split(' ')[0];
         }
         if (liveDuration) liveDuration.textContent = formatDurationSecs(activeLevelRun.duration);
+
+        let isRealDurationActive = false;
+        if (activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
+            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            if (timeSinceLastMsg <= 5000) {
+                isRealDurationActive = true;
+            }
+        }
+
+        if (liveRealDuration) {
+            liveRealDuration.textContent = formatDurationSecs(activeLevelRun.realDuration || 0);
+            if (isRealDurationActive) {
+                liveRealDuration.className = 'live-info-val text-warning';
+            } else {
+                liveRealDuration.className = 'live-info-val text-success';
+            }
+        }
         if (liveReceived) liveReceived.textContent = formatNum(activeLevelRun.totalReceived || 0);
         if (liveSuccess) liveSuccess.textContent = formatNum(activeLevelRun.totalSuccess || 0);
         if (liveDlt) liveDlt.textContent = formatNum(activeLevelRun.totalDlt || 0);
@@ -3128,10 +3228,20 @@ function updateLiveInfoPanel() {
             }
             if (liveLevelName) liveLevelName.textContent = lastRun.versionName;
             if (liveStartTime) {
-                const date = new Date(lastRun.startTime);
+                const date = parseDate(lastRun.startTime);
                 liveStartTime.textContent = date.toTimeString().split(' ')[0];
             }
             if (liveDuration) liveDuration.textContent = formatDurationSecs(lastRun.duration);
+            if (liveRealDuration) {
+                liveRealDuration.textContent = formatDurationSecs(lastRun.realDuration || 0);
+                if (lastRun.status === 'COMPLETADO') {
+                    liveRealDuration.className = 'live-info-val text-success';
+                } else if (lastRun.status === 'PROCESANDO') {
+                    liveRealDuration.className = 'live-info-val text-warning';
+                } else {
+                    liveRealDuration.className = 'live-info-val text-muted';
+                }
+            }
             if (liveReceived) liveReceived.textContent = formatNum(lastRun.totalReceived || 0);
             if (liveSuccess) liveSuccess.textContent = formatNum(lastRun.totalSuccess || 0);
             if (liveDlt) liveDlt.textContent = formatNum(lastRun.totalDlt || 0);
@@ -3144,6 +3254,10 @@ function updateLiveInfoPanel() {
             if (liveLevelName) liveLevelName.textContent = '--';
             if (liveStartTime) liveStartTime.textContent = '--:--:--';
             if (liveDuration) liveDuration.textContent = '0s';
+            if (liveRealDuration) {
+                liveRealDuration.textContent = '0s';
+                liveRealDuration.className = 'live-info-val text-muted';
+            }
             if (liveReceived) liveReceived.textContent = '0';
             if (liveSuccess) liveSuccess.textContent = '0';
             if (liveDlt) liveDlt.textContent = '0';
@@ -3160,7 +3274,7 @@ function renderLevelSummaryTable() {
     if (levelRuns.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="10">
+                <td colspan="12">
                     <div class="empty-state">
                         <i data-lucide="bar-chart-2" style="width: 48px; height: 48px;"></i>
                         <p>No hay historial de procesamiento registrado.</p>
@@ -3228,6 +3342,8 @@ function renderLevelSummaryTable() {
             <td>${startText}</td>
             <td>${endText}</td>
             <td id="duration-val-${run.id}">${durationText}</td>
+            <td id="real-duration-val-${run.id}" class="text-success" style="font-weight: 600;">${formatDurationSecs(run.realDuration || 0)}</td>
+            <td><span style="background: rgba(255,255,255,0.05); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; border: 1px solid var(--border-color);">${run.topicFilter || 'TODOS'}</span></td>
             <td id="received-val-${run.id}">${receivedText}</td>
             <td id="success-val-${run.id}">${successText}</td>
             <td id="dlt-val-${run.id}">${dltText}</td>
@@ -3335,6 +3451,7 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
     } else if (run.status === 'PAUSADO') {
         statusClass = 'badge-status-paused';
     }
+
 
     const received = run.totalReceived || 0;
     const success = run.totalSuccess || 0;
@@ -3454,7 +3571,7 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
     }
 
     detailsRow.innerHTML = `
-        <td colspan="10" style="padding: 0;">
+        <td colspan="12" style="padding: 0;">
             <div class="level-run-chart-container" id="level-run-chart-${runId}">
                 <div class="level-run-chart-header">
                     <div class="level-run-chart-title">
@@ -3500,12 +3617,24 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
                             <span class="meta-value">${durationText}</span>
                         </div>
                         <div class="meta-card">
+                            <span class="meta-label">Duración Real</span>
+                            <span class="meta-value text-success">${formatDurationSecs(run.realDuration || 0)}</span>
+                        </div>
+                        <div class="meta-card">
                             <span class="meta-label">Inicio</span>
                             <span class="meta-value">${startText}</span>
                         </div>
                         <div class="meta-card">
                             <span class="meta-label">Término</span>
                             <span class="meta-value">${endText}</span>
+                        </div>
+                        <div class="meta-card">
+                            <span class="meta-label">Término Real</span>
+                            <span class="meta-value text-success">${run.realEndTime ? formatDatetime(run.realEndTime) : 'N/A'}</span>
+                        </div>
+                        <div class="meta-card" style="grid-column: span 1;">
+                            <span class="meta-label">Filtro de Medición</span>
+                            <span class="meta-value">${run.topicFilter || 'TODOS'}</span>
                         </div>
                         <div class="meta-card" style="grid-column: span 2;">
                             <span class="meta-label">Última Actualización</span>
@@ -3608,6 +3737,8 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                 levelRuns = levelRuns.filter(r => r.id !== runId);
                 localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
                 localStorage.removeItem(`run_duration_${runId}`);
+                localStorage.removeItem(`run_real_duration_${runId}`);
+                localStorage.removeItem(`run_real_end_time_${runId}`);
                 localStorage.removeItem(`run_received_${runId}`);
                 localStorage.removeItem(`run_success_${runId}`);
                 localStorage.removeItem(`run_dlt_${runId}`);
@@ -3702,6 +3833,10 @@ async function loadLevelRuns() {
             if (localRec) run.totalReceived = parseInt(localRec) || run.totalReceived || 0;
             if (localSucc) run.totalSuccess = parseInt(localSucc) || run.totalSuccess || 0;
             if (localDlt) run.totalDlt = parseInt(localDlt) || run.totalDlt || 0;
+            const localRealDur = localStorage.getItem(`run_real_duration_${run.id}`);
+            if (localRealDur) run.realDuration = parseInt(localRealDur) || run.realDuration || 0;
+            const localRealEndTime = localStorage.getItem(`run_real_end_time_${run.id}`);
+            if (localRealEndTime) run.realEndTime = localRealEndTime || run.realEndTime;
         });
 
         // Show/hide sidebar tab based on level runs history
@@ -3747,6 +3882,10 @@ async function loadLevelRuns() {
             if (localRec) run.totalReceived = parseInt(localRec) || run.totalReceived || 0;
             if (localSucc) run.totalSuccess = parseInt(localSucc) || run.totalSuccess || 0;
             if (localDlt) run.totalDlt = parseInt(localDlt) || run.totalDlt || 0;
+            const localRealDur = localStorage.getItem(`run_real_duration_${run.id}`);
+            if (localRealDur) run.realDuration = parseInt(localRealDur) || run.realDuration || 0;
+            const localRealEndTime = localStorage.getItem(`run_real_end_time_${run.id}`);
+            if (localRealEndTime) run.realEndTime = localRealEndTime || run.realEndTime;
         });
         
         const sidebarTab = document.getElementById('menu-item-level-summary-container');
@@ -3947,11 +4086,25 @@ function updateActiveLevelRunMetrics() {
         activeLevelRun.totalDlt = globalMetricsData.totalMsgDLQRemaining || 0;
         activeLevelRun.lastUpdated = new Date().toISOString();
 
+        if (globalMetricsData.lastMessageTimestamp && globalMetricsData.lastMessageTimestamp >= parseDate(activeLevelRun.startTime).getTime()) {
+            activeLevelRun.realEndTime = new Date(globalMetricsData.lastMessageTimestamp).toISOString();
+            activeLevelRun.realDuration = Math.round((globalMetricsData.lastMessageTimestamp - parseDate(activeLevelRun.startTime).getTime()) / 1000);
+        } else {
+            activeLevelRun.realDuration = 0;
+            activeLevelRun.realEndTime = null;
+        }
+
         // Save to local storage
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
         localStorage.setItem(`run_received_${activeLevelRun.id}`, activeLevelRun.totalReceived);
         localStorage.setItem(`run_success_${activeLevelRun.id}`, activeLevelRun.totalSuccess);
         localStorage.setItem(`run_dlt_${activeLevelRun.id}`, activeLevelRun.totalDlt);
+        localStorage.setItem(`run_real_duration_${activeLevelRun.id}`, activeLevelRun.realDuration);
+        if (activeLevelRun.realEndTime) {
+            localStorage.setItem(`run_real_end_time_${activeLevelRun.id}`, activeLevelRun.realEndTime);
+        } else {
+            localStorage.removeItem(`run_real_end_time_${activeLevelRun.id}`);
+        }
         
         // Update UI
         updateLiveInfoPanel();
@@ -3963,6 +4116,8 @@ function updateActiveLevelRunMetrics() {
         if (successCell) successCell.textContent = formatNum(activeLevelRun.totalSuccess);
         const dltCell = document.getElementById(`dlt-val-${activeLevelRun.id}`);
         if (dltCell) dltCell.textContent = formatNum(activeLevelRun.totalDlt);
+        const realDurationCell = document.getElementById(`real-duration-val-${activeLevelRun.id}`);
+        if (realDurationCell) realDurationCell.textContent = formatDurationSecs(activeLevelRun.realDuration || 0);
 
         // Update details chart row in real-time if it is expanded
         if (expandedLevelRunIds.has(activeLevelRun.id)) {
@@ -3980,6 +4135,8 @@ function clearLevelRunsLocalStorage() {
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (key && (key.startsWith('run_duration_') || 
+                     key.startsWith('run_real_duration_') || 
+                     key.startsWith('run_real_end_time_') || 
                      key.startsWith('run_received_') || 
                      key.startsWith('run_success_') || 
                      key.startsWith('run_dlt_'))) {

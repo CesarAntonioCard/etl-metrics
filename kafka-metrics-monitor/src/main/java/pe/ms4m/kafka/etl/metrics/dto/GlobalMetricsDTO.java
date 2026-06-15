@@ -23,4 +23,5 @@ public class GlobalMetricsDTO {
     private Integer totalTopicsDLQ;
     private Double overallSuccessRate;
     private List<MicroserviceSummaryDTO> microservices;
+    private Long lastMessageTimestamp;
 }
