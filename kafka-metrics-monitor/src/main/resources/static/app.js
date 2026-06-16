@@ -106,6 +106,7 @@ let levelRunsSortDir = 'desc';
 let expandedLevelRunIds = new Set();
 let levelRunChartModes = {}; // e.g. { runId: 'bar' | 'circle' }
 let lastLevelTimerTick = null;
+let currentActionsState = ''; // 'running', 'paused', 'stopped'
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
 const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
@@ -619,6 +620,30 @@ function initControlListeners() {
             }, e.currentTarget);
         }
     });
+
+    // Dynamic actions listener for status dropdown selector
+    const selectActions = document.getElementById('select-status-actions');
+    if (selectActions) {
+        selectActions.addEventListener('change', (e) => {
+            const action = e.target.value;
+            if (!action) return;
+            
+            // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
+            selectActions.value = '';
+
+            if (action === 'connect') {
+                handleManualReconnection();
+            } else if (action === 'pause') {
+                pauseSSE();
+            } else if (action === 'resume') {
+                resumeSSE();
+            } else if (action === 'terminate') {
+                terminateSSE();
+            } else if (action === 'disconnect') {
+                disconnectSSE("Monitoreo desconectado manualmente por el usuario.");
+            }
+        });
+    }
 }
 
 // Setup auto-refresh fallback (used only if local protocol)
@@ -1038,6 +1063,26 @@ function terminateSSE() {
     disconnectSSE();
 }
 
+// Update option list for status dropdown actions without re-rendering if options are already correct
+function updateStatusActionsOptions(actionSet) {
+    if (currentActionsState === actionSet) {
+        return; // Don't modify the select element if the state hasn't changed
+    }
+    currentActionsState = actionSet;
+    const selectActions = document.getElementById('select-status-actions');
+    if (!selectActions) return;
+
+    let html = '<option value="" disabled selected>Acciones</option>';
+    if (actionSet === 'running') {
+        html += '<option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option>';
+    } else if (actionSet === 'paused') {
+        html += '<option value="resume">Reanudar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option>';
+    } else if (actionSet === 'stopped') {
+        html += '<option value="connect">Conectar</option>';
+    }
+    selectActions.innerHTML = html;
+}
+
 // Dynamic activity status bar management
 function updateActivityStatus(state) {
     const indicator = document.querySelector('.pulse-indicator');
@@ -1051,9 +1096,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `PROCESANDO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'PROCESANDO';
             statusText.style.color = 'var(--warning)';
         }
+        updateStatusActionsOptions('running');
     } else if (state === 'paused') {
         if (indicator) {
             indicator.style.backgroundColor = 'var(--warning)';
@@ -1061,9 +1107,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `PAUSADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="resume">Reanudar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'PAUSADO';
             statusText.style.color = 'var(--warning)';
         }
+        updateStatusActionsOptions('paused');
         updateTrafficBadgeStatus('disconnected');
     } else if (state === 'finished') {
         if (indicator) {
@@ -1072,9 +1119,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `COMPLETADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
+            statusText.textContent = 'COMPLETADO';
             statusText.style.color = 'var(--primary)';
         }
+        updateStatusActionsOptions('stopped');
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
@@ -1086,9 +1134,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `DESCONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
+            statusText.textContent = 'DESCONECTADO';
             statusText.style.color = 'var(--text-muted)';
         }
+        updateStatusActionsOptions('stopped');
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
@@ -1100,39 +1149,14 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow 2s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `CONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'CONECTADO';
             statusText.style.color = 'var(--success)';
         }
+        updateStatusActionsOptions('running');
         if (selectRefresh && window.location.protocol !== 'file:') {
             selectRefresh.disabled = true;
         }
     }
-
-    // Attach dynamic actions listener for dropdown selector
-    setTimeout(() => {
-        const selectActions = document.getElementById('select-status-actions');
-        if (selectActions) {
-            selectActions.addEventListener('change', (e) => {
-                const action = e.target.value;
-                if (!action) return;
-                
-                // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
-                selectActions.value = '';
-
-                if (action === 'connect') {
-                    handleManualReconnection();
-                } else if (action === 'pause') {
-                    pauseSSE();
-                } else if (action === 'resume') {
-                    resumeSSE();
-                } else if (action === 'terminate') {
-                    terminateSSE();
-                } else if (action === 'disconnect') {
-                    disconnectSSE("Monitoreo desconectado manualmente por el usuario.");
-                }
-            });
-        }
-    }, 10);
 }
 
 // Log actions to the terminal widget
