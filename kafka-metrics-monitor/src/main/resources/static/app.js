@@ -290,7 +290,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null) {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null) {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -334,6 +334,8 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const warningBox = document.getElementById('reprocess-warning-box');
         const warningText = document.getElementById('reprocess-warning-text');
         const chkReconfirm = document.getElementById('chk-reprocess-reconfirm');
+        const headerTypeDisplay = document.getElementById('reprocess-header-type-display');
+        const headerTypeVal = document.getElementById('reprocess-header-type-val');
 
         if (reprocessContainer) {
             if (showReprocessOptions) {
@@ -341,6 +343,15 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 selectTopicType.value = '';
                 chkReconfirm.checked = false;
                 warningBox.style.display = 'none';
+
+                if (headerTypeDisplay && headerTypeVal) {
+                    if (headerType) {
+                        headerTypeDisplay.style.display = 'block';
+                        headerTypeVal.textContent = headerType;
+                    } else {
+                        headerTypeDisplay.style.display = 'none';
+                    }
+                }
 
                 const validateReprocessSelection = () => {
                     const selectedVal = selectTopicType.value;
@@ -2394,7 +2405,7 @@ function renderDltTable(totalItems = 0, totalPages = 0) {
                     <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                         <i data-lucide="info" style="width: 14px; height: 14px;"></i>
                     </button>
-                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, '${dlt.topic}', this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, '${dlt.topic}', '${dlt.originalTypeHeaderId || ''}', this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
                         <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
                     </button>
                 </div>
@@ -2653,12 +2664,12 @@ window.filterDltByTopic = function(topicName, msName = '') {
 };
 
 // Individual reprocess call
-window.triggerReprocessSingle = async function(dltId, topicName, btn) {
+window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHeaderId, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Registro',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
         'warning',
-        null, null, false, 'Escriba aquí...', '', null, true, topicName
+        null, null, false, 'Escriba aquí...', '', null, true, topicName, originalTypeHeaderId
     );
     if (!confirmed) return;
 

@@ -24,4 +24,5 @@ public class DltStatusDTO {
     private String originalValue;
     private String errorType;
     private String errorMessage;
+    private String originalTypeHeaderId;
 }

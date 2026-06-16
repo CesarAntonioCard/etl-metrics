@@ -485,6 +485,9 @@
                     <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
                     <!-- Reprocessing topic target selectors (hidden by default) -->
                     <div id="confirm-modal-reprocess-container" style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <div id="reprocess-header-type-display" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">
+                            Cabecera (TypeId): <strong id="reprocess-header-type-val" style="color: var(--primary);">N/A</strong>
+                        </div>
                         <label for="select-reprocess-topic-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de tópico:</label>
                         <select id="select-reprocess-topic-type" class="select-custom" style="width: 100%;">
                             <option value="" selected>Mantener Original</option>

@@ -392,6 +392,7 @@ public class MetricsQueryService {
                         .originalValue(error.getOriginalValue())
                         .errorType(error.getErrorType())
                         .errorMessage(error.getErrorMessage())
+                        .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                         .build())
                 .collect(Collectors.toList());
 
@@ -443,7 +444,8 @@ public class MetricsQueryService {
                         .lastReprocessedAt(error.getLastReprocessedAt())
                         .originalValue(error.getOriginalValue())
                         .errorType(error.getErrorType())
-        .errorMessage(error.getErrorMessage())
+                        .errorMessage(error.getErrorMessage())
+                        .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                         .build())
                 .collect(Collectors.toList());
     }
@@ -473,6 +475,7 @@ public class MetricsQueryService {
                             .originalValue(error.getOriginalValue())
                             .errorType(error.getErrorType())
                             .errorMessage(error.getErrorMessage())
+                            .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                             .build())
                     .collect(Collectors.toList());
             totalItems = errorPage.getTotalElements();

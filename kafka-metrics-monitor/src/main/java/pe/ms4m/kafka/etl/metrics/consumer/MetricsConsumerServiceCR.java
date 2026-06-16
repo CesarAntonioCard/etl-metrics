@@ -307,8 +307,6 @@ public class MetricsConsumerServiceCR {
                     JsonNode originalValueNode = node.get("originalValue");
                     String originalValue = originalValueNode != null ? mapper.writeValueAsString(originalValueNode) : null;
 
-                    String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
-
                     Long originalDltId = null;
                     Integer reprocessCount = 0;
                     Header dltIdHeader = record.headers().lastHeader("dlt-id");
@@ -316,7 +314,29 @@ public class MetricsConsumerServiceCR {
                         originalDltId = Long.valueOf(new String(dltIdHeader.value()));
                         log.warn("DLT event with dlt-id header: {} -> marking original as FAILED", originalDltId);
                         reprocessCount = dltErrorsRepository.findReprocessCountById(originalDltId).orElse(0);
-                    } else {
+                    }
+
+                    // Resolve the original header type ID
+                    String originalTypeHeaderId = null;
+                    Header typeHeader = record.headers().lastHeader("__OriginalTypeId__");
+                    if (typeHeader == null) {
+                        typeHeader = record.headers().lastHeader("__TypeId__");
+                    }
+                    if (typeHeader != null) {
+                        originalTypeHeaderId = new String(typeHeader.value());
+                    }
+
+                    if (originalTypeHeaderId == null && originalDltId != null) {
+                        originalTypeHeaderId = dltErrorsRepository.findById(originalDltId)
+                                .map(DltErrorEntity::getOriginalTypeHeaderId)
+                                .orElse(null);
+                    }
+
+                    if (originalTypeHeaderId == null) {
+                        originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
+                    }
+
+                    if (dltIdHeader == null) {
                         String key = microservice + "|" + topic + "|" + (originalTypeHeaderId != null ? originalTypeHeaderId : "");
                         batchDltCounts.merge(key, 1L, Long::sum);
                         keyToMicroservice.put(key, microservice);

@@ -16,6 +16,7 @@ import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
+import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ public class DltReprocessService {
 
     private final DltErrorsRepository dltErrorsRepository;
     private final SseService sseService;
+    private final MicroserviceTopicMetricsRepository metricsRepository;
 
     public static String resolveTopicName(String originalTopic, String targetTopicType) {
         if (originalTopic == null) {
@@ -73,6 +75,15 @@ public class DltReprocessService {
                 String errorMsg = String.format("Error DLT has no original value to reprocess. id: %s", errorDLTId);
                 log.error(errorMsg);
                 return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
+            }
+
+            if (errorDltEntity.getOriginalTypeHeaderId() == null || errorDltEntity.getOriginalTypeHeaderId().trim().isEmpty()) {
+                String fallbackHeader = metricsRepository.findOriginalHeaderTypeByTopicName(errorDltEntity.getTopicName());
+                if (fallbackHeader != null && !fallbackHeader.trim().isEmpty()) {
+                    errorDltEntity.setOriginalTypeHeaderId(fallbackHeader);
+                    dltErrorsRepository.save(errorDltEntity);
+                    log.info("Successfully recovered originalTypeHeaderId: {} for DLT ID: {} from fallback topic lookup", fallbackHeader, errorDLTId);
+                }
             }
 
             if (errorDltEntity.getOriginalTypeHeaderId() == null) {
