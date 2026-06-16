@@ -290,7 +290,7 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null) {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null) {
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -327,6 +327,62 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
             } else {
                 inputEl.style.display = 'none';
             }
+        }
+
+        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
+        const selectTopicType = document.getElementById('select-reprocess-topic-type');
+        const warningBox = document.getElementById('reprocess-warning-box');
+        const warningText = document.getElementById('reprocess-warning-text');
+        const chkReconfirm = document.getElementById('chk-reprocess-reconfirm');
+
+        if (reprocessContainer) {
+            if (showReprocessOptions) {
+                reprocessContainer.style.display = 'flex';
+                selectTopicType.value = '';
+                chkReconfirm.checked = false;
+                warningBox.style.display = 'none';
+
+                const validateReprocessSelection = () => {
+                    const selectedVal = selectTopicType.value;
+                    if (selectedVal) {
+                        warningBox.style.display = 'flex';
+                        if (originalTopicName) {
+                            const newTopicName = originalTopicName.replace(/\b(read|create|update|delete)\b/gi, selectedVal);
+                            warningText.innerHTML = `El mensaje será redireccionado de <strong>${originalTopicName}</strong> a <strong style="color: var(--success);">${newTopicName}</strong>.`;
+                        } else {
+                            warningText.innerHTML = `Los mensajes serán redireccionados a los nuevos tópicos de tipo <strong style="color: var(--success);">${selectedVal.toUpperCase()}</strong>.`;
+                        }
+
+                        if (chkReconfirm.checked) {
+                            btnAction.disabled = false;
+                            btnAction.style.opacity = '1';
+                            btnAction.style.pointerEvents = 'auto';
+                        } else {
+                            btnAction.disabled = true;
+                            btnAction.style.opacity = '0.5';
+                            btnAction.style.pointerEvents = 'none';
+                        }
+                    } else {
+                        warningBox.style.display = 'none';
+                        btnAction.disabled = false;
+                        btnAction.style.opacity = '1';
+                        btnAction.style.pointerEvents = 'auto';
+                    }
+                };
+
+                selectTopicType.onchange = validateReprocessSelection;
+                chkReconfirm.onchange = validateReprocessSelection;
+                validateReprocessSelection();
+            } else {
+                reprocessContainer.style.display = 'none';
+                btnAction.disabled = false;
+                btnAction.style.opacity = '1';
+                btnAction.style.pointerEvents = 'auto';
+            }
+        } else {
+            btnAction.disabled = false;
+            btnAction.style.opacity = '1';
+            btnAction.style.pointerEvents = 'auto';
         }
 
         if (type === 'danger') {
@@ -367,13 +423,18 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
             btnAction.onclick = null;
             btnCancel.onclick = null;
             if (btnCancelExtra) btnCancelExtra.onclick = null;
+            if (selectTopicType) selectTopicType.onchange = null;
+            if (chkReconfirm) chkReconfirm.onchange = null;
             currentModalCleanup = null;
             resolve(result);
         }
 
         currentModalCleanup = cleanup;
 
-        btnAction.onclick = () => cleanup(showInput ? (inputEl ? inputEl.value : '') : true);
+        btnAction.onclick = () => {
+            const selectActionsVal = selectTopicType ? selectTopicType.value : '';
+            cleanup(showInput ? (inputEl ? inputEl.value : '') : (showReprocessOptions ? { confirmed: true, targetTopicType: selectActionsVal } : true));
+        };
         btnCancel.onclick = () => cleanup(false);
         if (btnCancelExtra) {
             btnCancelExtra.onclick = () => cleanup('cancel');
@@ -507,11 +568,12 @@ function initControlListeners() {
         const confirmed = await showConfirmModal(
             'Reprocesar Seleccionados',
             `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados?`,
-            'warning'
+            'warning',
+            null, null, false, 'Escriba aquí...', '', null, true, null
         );
 
         if (confirmed) {
-            reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
+            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType }, e.currentTarget);
         }
     });
 
@@ -600,7 +662,8 @@ function initControlListeners() {
         const confirmed = await showConfirmModal(
             'Reprocesar Todos los Pendientes',
             `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${pendingCount} errores DLT pendientes en el sistema?`,
-            'warning'
+            'warning',
+            null, null, false, 'Escriba aquí...', '', null, true, null
         );
 
         if (confirmed) {
@@ -616,7 +679,8 @@ function initControlListeners() {
                 topic: topicFilter,
                 status: statusFilter,
                 errorType: typeFilter,
-                search: searchQuery
+                search: searchQuery,
+                targetTopicType: confirmed.targetTopicType
             }, e.currentTarget);
         }
     });
@@ -2310,7 +2374,7 @@ function renderDltTable(totalItems = 0, totalPages = 0) {
                     <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                         <i data-lucide="info" style="width: 14px; height: 14px;"></i>
                     </button>
-                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, '${dlt.topic}', this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
                         <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
                     </button>
                 </div>
@@ -2569,11 +2633,12 @@ window.filterDltByTopic = function(topicName, msName = '') {
 };
 
 // Individual reprocess call
-window.triggerReprocessSingle = async function(dltId, btn) {
+window.triggerReprocessSingle = async function(dltId, topicName, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Registro',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
-        'warning'
+        'warning',
+        null, null, false, 'Escriba aquí...', '', null, true, topicName
     );
     if (!confirmed) return;
 
@@ -2582,7 +2647,8 @@ window.triggerReprocessSingle = async function(dltId, btn) {
     logAction(`Enviando reprocesar DLT individual #${dltId}...`);
     
     const startTime = Date.now();
-    fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
+    const url = `${API_BASE}/dlt/reprocess/${dltId}` + (confirmed.targetTopicType ? `?targetTopicType=${confirmed.targetTopicType}` : '');
+    fetch(url, { method: 'POST' })
         .then(res => res.json())
         .then(response => {
             const elapsed = Date.now() - startTime;
@@ -2627,11 +2693,12 @@ window.triggerReprocessMS = async function(msName, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Microservicio',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el microservicio <strong>${msName}</strong>?`,
-        'warning'
+        'warning',
+        null, null, false, 'Escriba aquí...', '', null, true, null
     );
     if (confirmed) {
         showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-        reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
+        reprocessBatch({ type: 'MICROSERVICE', name: msName, targetTopicType: confirmed.targetTopicType }, btn);
     }
 };
 
@@ -2639,11 +2706,12 @@ window.triggerReprocessTopic = async function(topicName, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Topic',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el topic <strong>${topicName}</strong>?`,
-        'warning'
+        'warning',
+        null, null, false, 'Escriba aquí...', '', null, true, topicName
     );
     if (confirmed) {
         showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-        reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
+        reprocessBatch({ type: 'TOPIC', name: topicName, targetTopicType: confirmed.targetTopicType }, btn);
     }
 };
 

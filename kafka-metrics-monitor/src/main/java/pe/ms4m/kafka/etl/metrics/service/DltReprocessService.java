@@ -33,7 +33,22 @@ public class DltReprocessService {
     private final DltErrorsRepository dltErrorsRepository;
     private final SseService sseService;
 
+    public static String resolveTopicName(String originalTopic, String targetTopicType) {
+        if (originalTopic == null) {
+            return null;
+        }
+        if (targetTopicType == null || targetTopicType.trim().isEmpty()) {
+            return originalTopic;
+        }
+        String target = targetTopicType.trim().toLowerCase();
+        return originalTopic.replaceAll("(?i)\\b(read|create|update|delete)\\b", target);
+    }
+
     public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
+        return reprocess(errorDLTId, null);
+    }
+
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
 
         try {
             // Get entity error
@@ -66,8 +81,10 @@ public class DltReprocessService {
                 return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
             }
 
+            String targetTopicName = resolveTopicName(errorDltEntity.getTopicName(), targetTopicType);
+
             // Build record
-            ProducerRecord<String, byte[]> record = getStringProducerRecord(errorDltEntity);
+            ProducerRecord<String, byte[]> record = getStringProducerRecord(errorDltEntity, targetTopicName);
 
             // Increment reprocess count
             dltErrorsRepository.incrementReprocessCount(errorDltEntity.getId());
@@ -84,7 +101,7 @@ public class DltReprocessService {
             // Build response
             ReprocessResult result = ReprocessResult.builder()
                     .dltId(errorDltEntity.getId())
-                    .topic(errorDltEntity.getTopicName())
+                    .topic(targetTopicName)
                     .controlSenseId(errorDltEntity.getControlSenseId())
                     .originalTypeHeaderId(errorDltEntity.getOriginalTypeHeaderId())
                     .build();
@@ -98,17 +115,17 @@ public class DltReprocessService {
         }
     }
 
-    private static ProducerRecord<String, byte[]> getStringProducerRecord(DltErrorEntity errorDltEntity) {
+    private static ProducerRecord<String, byte[]> getStringProducerRecord(DltErrorEntity errorDltEntity, String resolvedTopicName) {
         byte[] valueBytes = errorDltEntity.getOriginalValue().getBytes(StandardCharsets.UTF_8);
 
         // Send reprocessed message
         ProducerRecord<String, byte[]> record = new ProducerRecord<>(
-                errorDltEntity.getTopicName(),  // tópic original
+                resolvedTopicName,  // tópic resuelto
                 errorDltEntity.getControlSenseId(),  // id original
                 valueBytes  // original value
         );
 
-        log.info("Reprocessing DLT header type: {}", errorDltEntity.getOriginalTypeHeaderId());
+        log.info("Reprocessing DLT header type: {} to topic: {}", errorDltEntity.getOriginalTypeHeaderId(), resolvedTopicName);
 
         // Add headers
         record.headers().add("__TypeId__", errorDltEntity.getOriginalTypeHeaderId().getBytes());
@@ -204,16 +221,20 @@ public class DltReprocessService {
                     .build(), "No pending messages found for the specified criteria");
         }
 
-        return reprocessBatch(ids);
+        return reprocessBatch(ids, request.getTargetTopicType());
     }
 
     public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
+        return reprocessBatch(ids, null);
+    }
+
+    public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
 
         List<ReprocessResult> successes = new ArrayList<>();
         List<ReprocessError> errors = new ArrayList<>();
 
         for (Long id : ids) {
-            ApiDtoResponse<ReprocessResult> response = reprocess(id);
+            ApiDtoResponse<ReprocessResult> response = reprocess(id, targetTopicType);
 
             if (response.isSuccess()) {
                 successes.add(response.getData());

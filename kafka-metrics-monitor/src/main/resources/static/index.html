@@ -480,6 +480,26 @@
                     <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
                     <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
                     <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
+                    <!-- Reprocessing topic target selectors (hidden by default) -->
+                    <div id="confirm-modal-reprocess-container" style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <label for="select-reprocess-topic-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de tópico:</label>
+                        <select id="select-reprocess-topic-type" class="select-custom" style="width: 100%;">
+                            <option value="" selected>Mantener Original</option>
+                            <option value="read">READ</option>
+                            <option value="create">CREATE</option>
+                            <option value="update">UPDATE</option>
+                            <option value="delete">DELETE</option>
+                        </select>
+                        <!-- Warning reconfirmation box -->
+                        <div id="reprocess-warning-box" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(245, 158, 11, 0.05); border-left: 3px solid var(--warning); padding: 8px 12px; border-radius: 0 6px 6px 0; margin-top: 4px;">
+                            <span id="reprocess-warning-text" style="font-size: 0.78rem; color: #fde047; line-height: 1.4;">El mensaje será relanzado a un tópico modificado.</span>
+                            <label class="checkbox-container" style="font-size: 0.78rem; color: var(--text-main); margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                                <input type="checkbox" id="chk-reprocess-reconfirm">
+                                <span class="checkbox-custom"><i data-lucide="check"></i></span>
+                                <span>Reconfirmar envío a este nuevo tópico</span>
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">

@@ -195,9 +195,11 @@ public class MetricsController {
             @ApiResponse(responseCode = "404", description = "DLT not found")
     })
     @PostMapping("/dlt/reprocess/{id}")
-    public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
+    public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(
+            @PathVariable Long id,
+            @RequestParam(name = "targetTopicType", required = false) String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
 
-        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id);
+        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType);
 
         if (response.isSuccess()) {
             log.warn("DLT ERROR REPROCESSED via API - id: {}", id);
