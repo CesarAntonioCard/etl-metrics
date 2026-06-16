@@ -542,7 +542,7 @@ public class MetricsQueryService {
             if (loadDistinct) {
                 distinctMicroservices = dltErrorsRepository.findDistinctMicroservices();
                 distinctTopics = dltErrorsRepository.findDistinctTopics(microservice);
-                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes();
+                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, topic);
             }
         }
 

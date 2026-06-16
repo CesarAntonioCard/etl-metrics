@@ -448,23 +448,31 @@ function initControlListeners() {
     // DLT Filters and Search
     document.getElementById('input-search-dlt').addEventListener('input', debounce(() => {
         dltCurrentPage = 1;
-        fetchDltList(true, false, false);
+        fetchDltList(true, true, false);
     }, 300));
     document.getElementById('select-filter-dlt-ms').addEventListener('change', () => {
+        // Clear dependent filter values when microservice changes
+        const selectTopic = document.getElementById('select-filter-dlt-topic');
+        const selectType = document.getElementById('select-filter-dlt-type');
+        if (selectTopic) selectTopic.value = '';
+        if (selectType) selectType.value = '';
         dltCurrentPage = 1;
-        fetchDltList(true, false, false);
+        fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-topic').addEventListener('change', () => {
+        // Clear dependent filter values when topic changes
+        const selectType = document.getElementById('select-filter-dlt-type');
+        if (selectType) selectType.value = '';
         dltCurrentPage = 1;
-        fetchDltList(true, false, false);
+        fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-status').addEventListener('change', () => {
         dltCurrentPage = 1;
-        fetchDltList(true, false, false);
+        fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-type').addEventListener('change', () => {
         dltCurrentPage = 1;
-        fetchDltList(true, false, false);
+        fetchDltList(true, true, false);
     });
 
     // Select all checkbox in DLT Table
@@ -572,7 +580,20 @@ function initControlListeners() {
         );
 
         if (confirmed) {
-            reprocessBatch({ type: 'ALL' }, e.currentTarget);
+            const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
+            const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
+            const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
+            const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
+            const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
+
+            reprocessBatch({
+                type: 'ALL',
+                microservice: msFilter,
+                topic: topicFilter,
+                status: statusFilter,
+                errorType: typeFilter,
+                search: searchQuery
+            }, e.currentTarget);
         }
     });
 }
@@ -2453,7 +2474,7 @@ window.filterDltByMs = function(msName) {
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
-    fetchDltList(true, false, false);
+    fetchDltList(true, true, false);
 };
 
 window.filterDltByTopic = function(topicName) {
@@ -2464,7 +2485,7 @@ window.filterDltByTopic = function(topicName) {
     document.getElementById('select-filter-dlt-status').value = '';
     document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
-    fetchDltList(true, false, false);
+    fetchDltList(true, true, false);
 };
 
 // Individual reprocess call

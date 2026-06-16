@@ -6,6 +6,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.data.jpa.domain.Specification;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.stereotype.Service;
 import pe.ms4m.kafka.etl.metrics.dto.ApiDtoResponse;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.BatchReprocessResult;
@@ -177,8 +179,14 @@ public class DltReprocessService {
                 break;
 
             case "ALL":
-                List<DltErrorEntity> allPending = dltErrorsRepository.findByReprocessedSuccessfullyFalse();
-                ids = allPending.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                if (hasFilters(request)) {
+                    Specification<DltErrorEntity> spec = buildPendingFilteredSpecification(request);
+                    List<DltErrorEntity> filteredPending = dltErrorsRepository.findAll(spec);
+                    ids = filteredPending.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                } else {
+                    List<DltErrorEntity> allPending = dltErrorsRepository.findByReprocessedSuccessfullyFalse();
+                    ids = allPending.stream().map(DltErrorEntity::getId).collect(Collectors.toList());
+                }
                 break;
 
             default:
@@ -241,6 +249,79 @@ public class DltReprocessService {
             return ApiDtoResponse.success(result, String.format("Partial success: %d success, %d failed",
                     successes.size(), errors.size()));
         }
+    }
+
+    private boolean hasFilters(ReprocessRequestType request) {
+        return (request.getTopic() != null && !request.getTopic().isEmpty()) ||
+               (request.getMicroservice() != null && !request.getMicroservice().isEmpty()) ||
+               (request.getStatus() != null && !request.getStatus().isEmpty()) ||
+               (request.getErrorType() != null && !request.getErrorType().isEmpty()) ||
+               (request.getSearch() != null && !request.getSearch().trim().isEmpty());
+    }
+
+    private Specification<DltErrorEntity> buildPendingFilteredSpecification(ReprocessRequestType request) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            // Force pending (not successfully reprocessed)
+            predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
+
+            if (request.getTopic() != null && !request.getTopic().isEmpty()) {
+                predicates.add(cb.equal(root.get("topicName"), request.getTopic()));
+            }
+            if (request.getMicroservice() != null && !request.getMicroservice().isEmpty()) {
+                predicates.add(cb.equal(root.get("microserviceName"), request.getMicroservice()));
+            }
+            if (request.getErrorType() != null && !request.getErrorType().isEmpty()) {
+                String errorType = request.getErrorType();
+                if (errorType.contains(".")) {
+                    predicates.add(cb.equal(root.get("errorType"), errorType));
+                } else {
+                    predicates.add(cb.or(
+                            cb.equal(root.get("errorType"), errorType),
+                            cb.like(root.get("errorType"), "%." + errorType)
+                    ));
+                }
+            }
+
+            if (request.getStatus() != null && !request.getStatus().isEmpty()) {
+                switch (request.getStatus().toUpperCase()) {
+                    case "IN_PROGRESS":
+                        predicates.add(cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS"));
+                        break;
+                    case "FAILED":
+                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
+                        predicates.add(cb.greaterThan(root.get("reprocessCount"), 0));
+                        break;
+                    case "PENDING":
+                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
+                        predicates.add(cb.equal(root.get("reprocessCount"), 0));
+                        break;
+                }
+            }
+
+            if (request.getSearch() != null && !request.getSearch().trim().isEmpty()) {
+                String searchPattern = "%" + request.getSearch().trim().toLowerCase() + "%";
+                List<Predicate> searchPredicates = new ArrayList<>();
+                searchPredicates.add(cb.like(cb.lower(root.get("microserviceName")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("topicName")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("errorType")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(root.get("errorMessage")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("controlSenseId"), "")), searchPattern));
+                searchPredicates.add(cb.like(cb.lower(cb.coalesce(root.get("originalValue"), "")), searchPattern));
+                
+                try {
+                    Long idSearch = Long.parseLong(request.getSearch().trim());
+                    searchPredicates.add(cb.equal(root.get("id"), idSearch));
+                } catch (NumberFormatException e) {
+                    // Ignore
+                }
+
+                predicates.add(cb.or(searchPredicates.toArray(new Predicate[0])));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
     }
 
 }

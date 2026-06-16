@@ -8,4 +8,11 @@ public class ReprocessRequestType {
     private String type; // IDS, TOPIC, MICROSERVICE, ALL
     private String name; // TOPIC, MICROSERVICE
     private List<Long> ids;
+    
+    // Filters for ALL type to reprocess only filtered items
+    private String topic;
+    private String microservice;
+    private String status;
+    private String errorType;
+    private String search;
 }

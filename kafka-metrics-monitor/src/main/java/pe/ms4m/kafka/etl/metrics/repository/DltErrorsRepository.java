@@ -21,8 +21,11 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     @Query("SELECT DISTINCT d.topicName FROM DltErrorEntity d WHERE (:microservice IS NULL OR :microservice = '' OR d.microserviceName = :microservice) AND d.topicName IS NOT NULL ORDER BY d.topicName")
     List<String> findDistinctTopics(@Param("microservice") String microservice);
 
-    @Query("SELECT DISTINCT d.errorType FROM DltErrorEntity d WHERE d.errorType IS NOT NULL ORDER BY d.errorType")
-    List<String> findDistinctErrorTypes();
+    @Query("SELECT DISTINCT d.errorType FROM DltErrorEntity d WHERE " +
+           "(:microservice IS NULL OR :microservice = '' OR d.microserviceName = :microservice) AND " +
+           "(:topic IS NULL OR :topic = '' OR d.topicName = :topic) AND " +
+           "d.errorType IS NOT NULL ORDER BY d.errorType")
+    List<String> findDistinctErrorTypes(@Param("microservice") String microservice, @Param("topic") String topic);
 
     List<DltErrorEntity> findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(String topicName);
 
