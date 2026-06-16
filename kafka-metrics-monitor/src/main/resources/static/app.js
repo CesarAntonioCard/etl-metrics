@@ -544,6 +544,26 @@ function initControlListeners() {
         fetchDltList(true, true, false);
     });
 
+    // Reload DLT table manually
+    const btnReloadDlt = document.getElementById('btn-reload-dlt-table');
+    if (btnReloadDlt) {
+        btnReloadDlt.addEventListener('click', () => {
+            const icon = btnReloadDlt.querySelector('i');
+            if (icon) {
+                icon.style.transform = 'rotate(360deg)';
+                icon.style.transition = 'transform 0.5s ease';
+            }
+            fetchDltList(true, true, false).then(() => {
+                if (icon) {
+                    setTimeout(() => {
+                        icon.style.transform = 'none';
+                        icon.style.transition = 'none';
+                    }, 500);
+                }
+            });
+        });
+    }
+
     // Select all checkbox in DLT Table
     document.getElementById('chk-select-all').addEventListener('change', (e) => {
         const checked = e.target.checked;

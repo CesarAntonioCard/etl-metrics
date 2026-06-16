@@ -167,6 +167,7 @@ public class MetricsConsumerServiceCR {
 
             List<Long> dltIdsToSuccess = new ArrayList<>();
             Set<String> reprocessCountTopics = new HashSet<>();
+            Set<String> dltSuccessMicroservices = new HashSet<>();
 
             for (ConsumerRecord<String, String> record : records) {
                 try {
@@ -206,6 +207,7 @@ public class MetricsConsumerServiceCR {
                         Long dltId = Long.valueOf(new String(dltIdHeader.value()));
                         dltIdsToSuccess.add(dltId);
                         reprocessCountTopics.add(topic);
+                        dltSuccessMicroservices.add(microservice);
                     }
 
                 } catch (Exception e) {
@@ -236,6 +238,9 @@ public class MetricsConsumerServiceCR {
                     dltErrorsRepository.updateReprocessStatusBatch(dltIdsToSuccess, "SUCCESS", true);
                 } catch (Exception e) {
                     log.error("Error updating reprocess status batch in DB: {}", e.getMessage(), e);
+                }
+                for (String ms : dltSuccessMicroservices) {
+                    sseService.broadcast("dlt", ms);
                 }
             }
 
