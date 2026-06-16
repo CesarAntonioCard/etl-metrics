@@ -163,8 +163,15 @@ let expandedDltIds = new Set();
 let selectedDltIds = new Set();
 let actionLogs = [];
 
+// Global DLT console filter states
+let dltFilterMs = '';
+let dltFilterTopic = '';
+let dltFilterStatus = '';
+let dltFilterType = '';
+let dltFilterSearch = '';
+
 // Loading spinner helper
-function toggleButtonLoading(btn, isLoading) {
+function toggleButtonLoading(btn, isLoading, loadingText = 'Procesando...') {
     if (!btn) return;
     if (isLoading) {
         btn.classList.add('btn-loading');
@@ -172,7 +179,7 @@ function toggleButtonLoading(btn, isLoading) {
         if (!btn.getAttribute('data-original-html')) {
             btn.setAttribute('data-original-html', btn.innerHTML);
         }
-        btn.innerHTML = `<i data-lucide="loader-2" class="spin" style="width: 12px; height: 12px; margin-right: 4px;"></i> Procesando...`;
+        btn.innerHTML = `<i data-lucide="loader-2" class="spin" style="width: 12px; height: 12px; margin-right: 4px;"></i> ${loadingText}`;
         if (window.lucide) window.lucide.createIcons();
     } else {
         btn.classList.remove('btn-loading');
@@ -446,31 +453,31 @@ function initControlListeners() {
     });
 
     // DLT Filters and Search
-    document.getElementById('input-search-dlt').addEventListener('input', debounce(() => {
+    document.getElementById('input-search-dlt').addEventListener('input', debounce((e) => {
+        dltFilterSearch = e.target.value.trim();
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     }, 300));
-    document.getElementById('select-filter-dlt-ms').addEventListener('change', () => {
-        // Clear dependent filter values when microservice changes
-        const selectTopic = document.getElementById('select-filter-dlt-topic');
-        const selectType = document.getElementById('select-filter-dlt-type');
-        if (selectTopic) selectTopic.value = '';
-        if (selectType) selectType.value = '';
+    document.getElementById('select-filter-dlt-ms').addEventListener('change', (e) => {
+        dltFilterMs = e.target.value;
+        dltFilterTopic = '';
+        dltFilterType = '';
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
-    document.getElementById('select-filter-dlt-topic').addEventListener('change', () => {
-        // Clear dependent filter values when topic changes
-        const selectType = document.getElementById('select-filter-dlt-type');
-        if (selectType) selectType.value = '';
+    document.getElementById('select-filter-dlt-topic').addEventListener('change', (e) => {
+        dltFilterTopic = e.target.value;
+        dltFilterType = '';
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
-    document.getElementById('select-filter-dlt-status').addEventListener('change', () => {
+    document.getElementById('select-filter-dlt-status').addEventListener('change', (e) => {
+        dltFilterStatus = e.target.value;
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
-    document.getElementById('select-filter-dlt-type').addEventListener('change', () => {
+    document.getElementById('select-filter-dlt-type').addEventListener('change', (e) => {
+        dltFilterType = e.target.value;
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
@@ -492,19 +499,29 @@ function initControlListeners() {
     });
 
     // Reprocess Selected DLTs
-    document.getElementById('btn-reprocess-selected').addEventListener('click', (e) => {
+    document.getElementById('btn-reprocess-selected').addEventListener('click', async (e) => {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
+        const confirmed = await showConfirmModal(
+            'Reprocesar Seleccionados',
+            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados?`,
+            'warning'
+        );
+
+        if (confirmed) {
+            reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
+        }
     });
 
     // Export selected as JSON
-    document.getElementById('btn-export-json').addEventListener('click', async () => {
+    document.getElementById('btn-export-json').addEventListener('click', (e) => {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        try {
+        const btn = e.currentTarget;
+        toggleButtonLoading(btn, true, 'Exportando JSON...');
+        performExport(async () => {
             const response = await fetch(`${API_BASE}/dlt/status/batch`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -517,18 +534,22 @@ function initControlListeners() {
             downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
             showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
             logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
-        } catch (error) {
+        }, 'JSON').catch(error => {
             console.error('Failed to export selected JSON:', error);
             showToast('Error de Exportación', 'No se pudieron recuperar los detalles para la exportación.', 'error');
-        }
+        }).finally(() => {
+            toggleButtonLoading(btn, false);
+        });
     });
 
     // Export selected as CSV
-    document.getElementById('btn-export-csv').addEventListener('click', async () => {
+    document.getElementById('btn-export-csv').addEventListener('click', (e) => {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        try {
+        const btn = e.currentTarget;
+        toggleButtonLoading(btn, true, 'Exportando CSV...');
+        performExport(async () => {
             const response = await fetch(`${API_BASE}/dlt/status/batch`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -558,10 +579,12 @@ function initControlListeners() {
             downloadFile(csvContent, 'dlt_errors_export.csv', 'text/csv;charset=utf-8;');
             showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a CSV.`, 'success');
             logAction(`Exportados ${ids.length} errores DLT a archivo CSV.`);
-        } catch (error) {
+        }, 'CSV').catch(error => {
             console.error('Failed to export selected CSV:', error);
             showToast('Error de Exportación', 'No se pudieron recuperar los detalles para la exportación.', 'error');
-        }
+        }).finally(() => {
+            toggleButtonLoading(btn, false);
+        });
     });
 
     // Reprocess All DLTs
@@ -1245,11 +1268,20 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
     }
 
     try {
-        const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
-        const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
-        const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
-        const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
-        const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
+        // Initialize state from DOM on first fetch if all state variables are empty
+        if (!dltFilterMs && !dltFilterTopic && !dltFilterStatus && !dltFilterType && !dltFilterSearch) {
+            dltFilterSearch = document.getElementById('input-search-dlt')?.value.trim() || '';
+            dltFilterMs = document.getElementById('select-filter-dlt-ms')?.value || '';
+            dltFilterTopic = document.getElementById('select-filter-dlt-topic')?.value || '';
+            dltFilterStatus = document.getElementById('select-filter-dlt-status')?.value || '';
+            dltFilterType = document.getElementById('select-filter-dlt-type')?.value || '';
+        }
+
+        const searchQuery = dltFilterSearch;
+        const msFilter = dltFilterMs;
+        const topicFilter = dltFilterTopic;
+        const statusFilter = dltFilterStatus;
+        const typeFilter = dltFilterType;
 
         const params = new URLSearchParams({
             page: isRealtimeUpdate ? 0 : dltCurrentPage - 1,
@@ -1943,7 +1975,7 @@ function renderTopicsTable() {
             </td>
             <td>
                 <div class="btn-action-group">
-                    <button class="btn btn-secondary btn-sm" onclick="filterDltByTopic('${topic.topic}')">
+                    <button class="btn btn-secondary btn-sm" onclick="filterDltByTopic('${topic.topic}', '${topic.microservices && topic.microservices.length > 0 ? topic.microservices[0] : ''}')">
                         <i data-lucide="eye" style="width: 12px; height: 12px;"></i> Ver DLTs
                     </button>
                     <button class="btn btn-primary btn-sm" onclick="triggerReprocessTopic('${topic.topic}', this)" ${dltCount === 0 ? 'disabled' : ''}>
@@ -2101,32 +2133,54 @@ function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics =
 
     if (!selectMs || !selectTopic || !selectType) return;
 
-    const currentMsValue = selectMs.value;
-    const currentTopicValue = selectTopic.value;
-    const currentTypeValue = selectType.value;
-
     // Render Microservices
     selectMs.innerHTML = '<option value="">Todos los Microservicios</option>';
+    let msExists = distinctMicroservices.includes(dltFilterMs);
+    if (dltFilterMs && !msExists) {
+        selectMs.innerHTML += `<option value="${dltFilterMs}" selected>${dltFilterMs}</option>`;
+    }
     distinctMicroservices.forEach(ms => {
-        selectMs.innerHTML += `<option value="${ms}" ${ms === currentMsValue ? 'selected' : ''}>${ms}</option>`;
+        if (ms !== dltFilterMs) {
+            selectMs.innerHTML += `<option value="${ms}">${ms}</option>`;
+        } else if (msExists) {
+            selectMs.innerHTML += `<option value="${ms}" selected>${ms}</option>`;
+        }
     });
 
     // Render Topics
     selectTopic.innerHTML = '<option value="">Todos los Topics</option>';
+    let topicExists = distinctTopics.includes(dltFilterTopic);
+    if (dltFilterTopic && !topicExists) {
+        selectTopic.innerHTML += `<option value="${dltFilterTopic}" selected>${dltFilterTopic}</option>`;
+    }
     distinctTopics.forEach(topic => {
-        selectTopic.innerHTML += `<option value="${topic}" ${topic === currentTopicValue ? 'selected' : ''}>${topic}</option>`;
+        if (topic !== dltFilterTopic) {
+            selectTopic.innerHTML += `<option value="${topic}">${topic}</option>`;
+        } else if (topicExists) {
+            selectTopic.innerHTML += `<option value="${topic}" selected>${topic}</option>`;
+        }
     });
 
     // Render Error Types
     selectType.innerHTML = '<option value="">Todos los Tipos de Error</option>';
     const seenTypes = new Set();
+    if (dltFilterType) {
+        const shortSelected = shortenErrorType(dltFilterType);
+        seenTypes.add(shortSelected);
+        selectType.innerHTML += `<option value="${shortSelected}" selected>${shortSelected}</option>`;
+    }
     distinctErrorTypes.forEach(type => {
         const short = shortenErrorType(type);
         if (!seenTypes.has(short)) {
             seenTypes.add(short);
-            selectType.innerHTML += `<option value="${short}" ${short === currentTypeValue ? 'selected' : ''}>${short}</option>`;
+            selectType.innerHTML += `<option value="${short}">${short}</option>`;
         }
     });
+
+    // Sync DOM select values explicitly
+    selectMs.value = dltFilterMs;
+    selectTopic.value = dltFilterTopic;
+    selectType.value = dltFilterType;
 }
 
 // DLT Summary Cards counts from backend
@@ -2467,29 +2521,38 @@ function renderDetailsRow(dltId, masterRowElement) {
 
 // Navigation filter wrappers
 window.filterDltByMs = function(msName) {
+    dltFilterMs = msName;
+    dltFilterTopic = '';
+    dltFilterStatus = '';
+    dltFilterType = '';
+    dltFilterSearch = '';
     dltDataStale = false; // Prevent double fetch from tab click
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
-    document.getElementById('select-filter-dlt-ms').value = msName;
-    document.getElementById('select-filter-dlt-topic').value = '';
-    document.getElementById('select-filter-dlt-status').value = '';
-    document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
     fetchDltList(true, true, false);
 };
 
-window.filterDltByTopic = function(topicName) {
+window.filterDltByTopic = function(topicName, msName = '') {
+    dltFilterMs = msName;
+    dltFilterTopic = topicName;
+    dltFilterStatus = '';
+    dltFilterType = '';
+    dltFilterSearch = '';
     dltDataStale = false; // Prevent double fetch from tab click
     document.querySelector('.menu-item[data-target="view-dlt"]').click();
-    document.getElementById('select-filter-dlt-ms').value = '';
-    document.getElementById('select-filter-dlt-topic').value = topicName;
-    document.getElementById('select-filter-dlt-status').value = '';
-    document.getElementById('select-filter-dlt-type').value = '';
     dltCurrentPage = 1;
     fetchDltList(true, true, false);
 };
 
 // Individual reprocess call
-window.triggerReprocessSingle = function(dltId, btn) {
+window.triggerReprocessSingle = async function(dltId, btn) {
+    const confirmed = await showConfirmModal(
+        'Reprocesar Registro',
+        `¿Estás seguro de que deseas reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
+        'warning'
+    );
+    if (!confirmed) return;
+
     toggleButtonLoading(btn, true);
     showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
     logAction(`Enviando reprocesar DLT individual #${dltId}...`);
@@ -2536,14 +2599,28 @@ window.triggerReprocessSingle = function(dltId, btn) {
         });
 };
 
-window.triggerReprocessMS = function(msName, btn) {
-    showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-    reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
+window.triggerReprocessMS = async function(msName, btn) {
+    const confirmed = await showConfirmModal(
+        'Reprocesar Microservicio',
+        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el microservicio <strong>${msName}</strong>?`,
+        'warning'
+    );
+    if (confirmed) {
+        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
+        reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
+    }
 };
 
-window.triggerReprocessTopic = function(topicName, btn) {
-    showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-    reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
+window.triggerReprocessTopic = async function(topicName, btn) {
+    const confirmed = await showConfirmModal(
+        'Reprocesar Topic',
+        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el topic <strong>${topicName}</strong>?`,
+        'warning'
+    );
+    if (confirmed) {
+        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
+        reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
+    }
 };
 
 // Reprocess dynamic batch executor
@@ -2639,12 +2716,53 @@ function showToast(title, message, type = 'info') {
         setTimeout(() => toast.remove(), 300);
     });
 
-    setTimeout(() => {
+    const autoCloseTimeout = setTimeout(() => {
         if (toast.parentNode) {
             toast.classList.remove('show');
             setTimeout(() => toast.remove(), 300);
         }
     }, 6000);
+
+    return {
+        element: toast,
+        close: () => {
+            clearTimeout(autoCloseTimeout);
+            if (toast.parentNode) {
+                toast.classList.remove('show');
+                setTimeout(() => toast.remove(), 300);
+            }
+        }
+    };
+}
+
+// Background export helper with 2-second threshold loading indicator
+async function performExport(exportFn, typeName) {
+    let loaderToast = null;
+    let isFinished = false;
+
+    const timeoutId = setTimeout(() => {
+        if (!isFinished) {
+            loaderToast = showToast('Exportación en Proceso', `Generando archivo de exportación ${typeName} en segundo plano...`, 'info');
+            if (loaderToast && loaderToast.element) {
+                const icon = loaderToast.element.querySelector('i');
+                if (icon) {
+                    icon.setAttribute('data-lucide', 'loader-2');
+                    icon.classList.add('spin');
+                    if (window.lucide) window.lucide.createIcons();
+                }
+            }
+        }
+    }, 2000);
+
+    try {
+        await exportFn();
+    } finally {
+        isFinished = true;
+        clearTimeout(timeoutId);
+        if (loaderToast) {
+            loaderToast.close();
+        }
+    }
 }
 
 // Copy text clipboard helper
