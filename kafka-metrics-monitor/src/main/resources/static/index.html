@@ -499,14 +499,14 @@
                 <div class="confirm-modal-icon-container" id="confirm-modal-icon-bg">
                     <i id="confirm-modal-icon" data-lucide="help-circle"></i>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1;">
+                <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1; min-width: 0;">
                     <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
-                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
+                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; overflow-wrap: break-word; word-break: break-word;">¿Estás seguro de que deseas continuar con esta acción?</p>
                     <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
                     <!-- Reprocessing topic target selectors (hidden by default) -->
                     <div id="confirm-modal-reprocess-container" style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
-                        <div id="reprocess-header-type-display" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px;">
-                            Cabecera (TypeId): <strong id="reprocess-header-type-val" style="color: var(--primary);">N/A</strong>
+                        <div id="reprocess-header-type-display" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px; overflow-wrap: break-word; word-break: break-word;">
+                            Cabecera (TypeId): <strong id="reprocess-header-type-val" style="color: var(--primary); word-break: break-all;">N/A</strong>
                         </div>
                         <label for="input-reprocess-header-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-top: 4px;">Cabecera a enviar (TypeId):</label>
                         <input type="text" id="input-reprocess-header-type" class="input-custom" style="width: 100%; margin-bottom: 4px;" placeholder="Ej: pe.ms4m.kafka.etl.metrics.dto.LevelEntity" />
