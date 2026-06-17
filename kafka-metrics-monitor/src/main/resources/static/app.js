@@ -296,7 +296,10 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null) {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null, batchInfo = null) {
+    if (typeof currentModalCleanup === 'function') {
+        currentModalCleanup(false);
+    }
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -334,7 +337,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 inputEl.style.display = 'none';
             }
         }
-        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
+        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
         const selectTopicType = document.getElementById('select-reprocess-topic-type');
         const warningBox = document.getElementById('reprocess-warning-box');
         const warningText = document.getElementById('reprocess-warning-text');
@@ -344,6 +347,60 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const inputHeaderType = document.getElementById('input-reprocess-header-type');
         const containerCustomTopic = document.getElementById('container-reprocess-custom-topic');
         const inputCustomTopic = document.getElementById('input-reprocess-custom-topic');
+
+        const batchInfoContainer = document.getElementById('confirm-modal-batch-info');
+        const batchSendCount = document.getElementById('batch-send-count');
+        const batchNoHeaderWarning = document.getElementById('batch-no-header-warning');
+        const batchNoHeaderCount = document.getElementById('batch-no-header-count');
+        const btnToggleNoHeaderList = document.getElementById('btn-toggle-no-header-list');
+        const batchNoHeaderListContainer = document.getElementById('batch-no-header-list-container');
+        const batchNoHeaderIdsTextarea = document.getElementById('batch-no-header-ids');
+        const btnCopyNoHeaderIds = document.getElementById('btn-copy-no-header-ids');
+
+        if (batchInfoContainer) {
+            if (batchInfo) {
+                batchInfoContainer.style.display = 'flex';
+                if (batchSendCount) batchSendCount.textContent = formatNum(batchInfo.sendCount);
+
+                if (batchInfo.noHeaderIds && batchInfo.noHeaderIds.length > 0) {
+                    if (batchNoHeaderWarning) batchNoHeaderWarning.style.display = 'flex';
+                    if (batchNoHeaderCount) batchNoHeaderCount.textContent = formatNum(batchInfo.noHeaderIds.length);
+                    if (batchNoHeaderIdsTextarea) {
+                        batchNoHeaderIdsTextarea.value = batchInfo.noHeaderIds.join(', ');
+                    }
+                    if (batchNoHeaderListContainer) batchNoHeaderListContainer.style.display = 'none';
+                    if (btnToggleNoHeaderList) btnToggleNoHeaderList.textContent = 'Ver lista';
+                } else {
+                    if (batchNoHeaderWarning) batchNoHeaderWarning.style.display = 'none';
+                }
+
+                if (btnToggleNoHeaderList) {
+                    btnToggleNoHeaderList.onclick = (ev) => {
+                        ev.preventDefault();
+                        if (batchNoHeaderListContainer) {
+                            const isHidden = batchNoHeaderListContainer.style.display === 'none';
+                            batchNoHeaderListContainer.style.display = isHidden ? 'flex' : 'none';
+                            btnToggleNoHeaderList.textContent = isHidden ? 'Ocultar lista' : 'Ver lista';
+                        }
+                    };
+                }
+
+                if (btnCopyNoHeaderIds) {
+                    btnCopyNoHeaderIds.onclick = (ev) => {
+                        ev.preventDefault();
+                        if (batchNoHeaderIdsTextarea) {
+                            navigator.clipboard.writeText(batchNoHeaderIdsTextarea.value).then(() => {
+                                showToast('Copiado', 'Lista de IDs copiada al portapapeles.', 'info');
+                            }).catch(err => {
+                                showToast('Error', 'No se pudo copiar el texto.', 'error');
+                            });
+                        }
+                    };
+                }
+            } else {
+                batchInfoContainer.style.display = 'none';
+            }
+        }
 
         if (reprocessContainer) {
             if (showReprocessOptions) {
@@ -367,6 +424,13 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     inputHeaderType.value = headerType || '';
                 }
                 const validateReprocessSelection = () => {
+                    if (batchInfo && batchInfo.sendCount === 0) {
+                        btnAction.disabled = true;
+                        btnAction.style.opacity = '0.5';
+                        btnAction.style.pointerEvents = 'none';
+                        return;
+                    }
+
                     const selectedVal = selectTopicType.value;
                     const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
 
@@ -431,14 +495,26 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 validateReprocessSelection();
             } else {
                 reprocessContainer.style.display = 'none';
+                if (batchInfo && batchInfo.sendCount === 0) {
+                    btnAction.disabled = true;
+                    btnAction.style.opacity = '0.5';
+                    btnAction.style.pointerEvents = 'none';
+                } else {
+                    btnAction.disabled = false;
+                    btnAction.style.opacity = '1';
+                    btnAction.style.pointerEvents = 'auto';
+                }
+            }
+        } else {
+            if (batchInfo && batchInfo.sendCount === 0) {
+                btnAction.disabled = true;
+                btnAction.style.opacity = '0.5';
+                btnAction.style.pointerEvents = 'none';
+            } else {
                 btnAction.disabled = false;
                 btnAction.style.opacity = '1';
                 btnAction.style.pointerEvents = 'auto';
             }
-        } else {
-            btnAction.disabled = false;
-            btnAction.style.opacity = '1';
-            btnAction.style.pointerEvents = 'auto';
         }
 
         if (type === 'danger') {
@@ -483,6 +559,10 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
             if (chkReconfirm) chkReconfirm.onchange = null;
             if (inputHeaderType) inputHeaderType.oninput = null;
             if (inputCustomTopic) inputCustomTopic.oninput = null;
+
+            if (btnToggleNoHeaderList) btnToggleNoHeaderList.onclick = null;
+            if (btnCopyNoHeaderIds) btnCopyNoHeaderIds.onclick = null;
+
             currentModalCleanup = null;
             resolve(result);
         }
@@ -832,46 +912,95 @@ function initControlListeners() {
         });
     });
 
-    // Reprocess All DLTs
+    // Reprocess All DLTs (Filtered Batch Reprocess)
     document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
-        const pendingEl = document.getElementById('lbl-dlt-stat-pending');
-        const successEl = document.getElementById('lbl-dlt-stat-success');
-        const totalEl = document.getElementById('lbl-dlt-stat-total');
-        
-        const pendingCount = pendingEl ? parseInt(pendingEl.textContent) || 0 : 0;
-        const successCount = successEl ? parseInt(successEl.textContent) || 0 : 0;
-        const totalCount = totalEl ? parseInt(totalEl.textContent) || 0 : 0;
-        const reprocessCount = Math.max(0, totalCount - successCount);
+        const btn = e.currentTarget;
+        toggleButtonLoading(btn, true, 'Analizando...');
 
-        if (reprocessCount === 0) {
-            showToast('Información', 'No hay errores DLT para reprocesar.', 'info');
-            return;
-        }
-        
-        const confirmed = await showConfirmModal(
-            'Reprocesar Errores DLT',
-            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${reprocessCount} errores DLT no exitosos en el sistema?`,
-            'warning',
-            null, null, false, 'Escriba aquí...', '', null, true, null
-        );
-
-        if (confirmed) {
+        try {
             const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
             const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
             const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
             const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
             const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
 
-            reprocessBatch({
-                type: 'ALL',
+            const params = new URLSearchParams({
+                page: 0,
+                size: 1000000,
                 microservice: msFilter,
+                microserviceMode: dltFilterMsMode,
                 topic: topicFilter,
+                topicMode: dltFilterTopicMode,
                 status: statusFilter,
+                statusMode: dltFilterStatusMode,
                 errorType: typeFilter,
+                errorTypeMode: dltFilterTypeMode,
                 search: searchQuery,
-                targetTopicType: confirmed.targetTopicType,
-                customHeaderType: confirmed.customHeaderType
-            }, e.currentTarget);
+                loadFilters: false,
+                loadDistinct: false
+            });
+
+            const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+            if (!response.ok) throw new Error('API list query error');
+            const json = await response.json();
+            const allItems = json.data?.items || [];
+
+            // Filtrar solo los no exitosos
+            const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+            if (nonSuccessfulItems.length === 0) {
+                showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+                toggleButtonLoading(btn, false);
+                return;
+            }
+
+            // Agrupar con y sin cabecera
+            const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+            const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+            const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+            let confirmed = null;
+
+            if (uniqueTopics.length === 1) {
+                // Caso Tópico Único: Todos pertenecen al mismo tópico
+                const topicName = uniqueTopics[0];
+                const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+                confirmed = await showConfirmModal(
+                    'Reprocesar Tópico Único',
+                    `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                    'warning',
+                    null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                    { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+                );
+            } else {
+                // Caso Múltiples Tópicos
+                confirmed = await showConfirmModal(
+                    'Reprocesar Múltiples Tópicos',
+                    `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán a sus respectivos tópicos de origen usando sus cabeceras correspondientes de manera interna.`,
+                    'warning',
+                    null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                    { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+                );
+            }
+
+            if (confirmed) {
+                // Proceder a enviar los mensajes con cabecera usando el lote tipo 'IDS'
+                const targetIds = itemsWithHeader.map(item => item.dltId);
+                reprocessBatch({
+                    type: 'IDS',
+                    ids: targetIds,
+                    targetTopicType: confirmed.targetTopicType || null,
+                    customHeaderType: confirmed.customHeaderType || null
+                }, btn);
+            } else {
+                toggleButtonLoading(btn, false);
+            }
+
+        } catch (error) {
+            console.error('Error al analizar lote de errores DLT:', error);
+            showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+            toggleButtonLoading(btn, false);
         }
     });
 
@@ -1822,6 +1951,11 @@ function resetSseInactivityTimer() {
 function triggerSseInactivityPrompt() {
     if (!sseSource) return;
     if (inactivityPromptShownThisLaunch) return;
+    if (typeof currentModalCleanup === 'function') {
+        inactivityPromptShownThisLaunch = false;
+        resetSseInactivityTimer();
+        return;
+    }
 
     inactivityPromptShownThisLaunch = true;
     logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
@@ -2894,28 +3028,151 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
 };
 
 window.triggerReprocessMS = async function(msName, btn) {
-    const confirmed = await showConfirmModal(
-        'Reprocesar Microservicio',
-        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el microservicio <strong>${msName}</strong>?`,
-        'warning',
-        null, null, false, 'Escriba aquí...', '', null, true, null
-    );
-    if (confirmed) {
-        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-        reprocessBatch({ type: 'MICROSERVICE', name: msName, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, btn);
+    toggleButtonLoading(btn, true, 'Analizando...');
+    try {
+        const params = new URLSearchParams({
+            page: 0,
+            size: 1000000,
+            microservice: msName,
+            microserviceMode: 'INCLUDE',
+            loadFilters: false,
+            loadDistinct: false
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+        if (!response.ok) throw new Error('API list query error');
+        const json = await response.json();
+        const allItems = json.data?.items || [];
+
+        // Filtrar solo los no exitosos
+        const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+        if (nonSuccessfulItems.length === 0) {
+            showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+            toggleButtonLoading(btn, false);
+            return;
+        }
+
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            // Caso Tópico Único: Todos pertenecen al mismo tópico
+            const topicName = uniqueTopics[0];
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Microservicio',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos del microservicio <strong>${msName}</strong> para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Caso Múltiples Tópicos
+            confirmed = await showConfirmModal(
+                'Reprocesar Microservicio',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos del microservicio <strong>${msName}</strong> de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán a sus respectivos tópicos de origen usando sus cabeceras correspondientes de manera interna.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
+
+        if (confirmed) {
+            const targetIds = itemsWithHeader.map(item => item.dltId);
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, btn);
+        } else {
+            toggleButtonLoading(btn, false);
+        }
+
+    } catch (error) {
+        console.error('Error al analizar lote de errores DLT:', error);
+        showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+        toggleButtonLoading(btn, false);
     }
 };
 
 window.triggerReprocessTopic = async function(topicName, btn) {
-    const confirmed = await showConfirmModal(
-        'Reprocesar Topic',
-        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el topic <strong>${topicName}</strong>?`,
-        'warning',
-        null, null, false, 'Escriba aquí...', '', null, true, topicName
-    );
-    if (confirmed) {
-        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-        reprocessBatch({ type: 'TOPIC', name: topicName, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, btn);
+    toggleButtonLoading(btn, true, 'Analizando...');
+    try {
+        const params = new URLSearchParams({
+            page: 0,
+            size: 1000000,
+            topic: topicName,
+            topicMode: 'INCLUDE',
+            loadFilters: false,
+            loadDistinct: false
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+        if (!response.ok) throw new Error('API list query error');
+        const json = await response.json();
+        const allItems = json.data?.items || [];
+
+        // Filtrar solo los no exitosos
+        const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+        if (nonSuccessfulItems.length === 0) {
+            showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+            toggleButtonLoading(btn, false);
+            return;
+        }
+
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            // Caso Tópico Único
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Topic',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el topic <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Por consistencia
+            confirmed = await showConfirmModal(
+                'Reprocesar Topic',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el topic <strong>${topicName}</strong>?<br/>Los mensajes se enviarán usando sus cabeceras correspondientes.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
+
+        if (confirmed) {
+            const targetIds = itemsWithHeader.map(item => item.dltId);
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, btn);
+        } else {
+            toggleButtonLoading(btn, false);
+        }
+
+    } catch (error) {
+        console.error('Error al analizar lote de errores DLT:', error);
+        showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+        toggleButtonLoading(btn, false);
     }
 };
 
