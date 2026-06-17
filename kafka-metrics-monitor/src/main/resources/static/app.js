@@ -806,7 +806,7 @@ function initRefreshMechanism() {
             selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
             selectRefresh.disabled = true;
         }
-        updateActivityStatus('disconnected');
+        connectSSE();
     }
 }
 
@@ -932,7 +932,8 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    throttledFetchDltList(true, false, true);
+                    logAction("Evento DLT recibido - Actualizando consola DLT...");
+                    fetchDltList(true, false, false);
                 } else {
                     dltDataStale = true;
                 }
@@ -962,7 +963,8 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    throttledFetchDltList(true, false, true);
+                    logAction("Evento de reproceso recibido - Actualizando consola DLT...");
+                    fetchDltList(true, false, false);
                 } else {
                     dltDataStale = true;
                 }

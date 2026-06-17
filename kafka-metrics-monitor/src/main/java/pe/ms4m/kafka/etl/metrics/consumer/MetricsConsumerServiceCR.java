@@ -364,8 +364,6 @@ public class MetricsConsumerServiceCR {
                                 existing.setOriginalValue(originalValue);
                             }
                             error = existing;
-
-                            sseService.broadcast("dlt", existing);
                         }
                     }
 
