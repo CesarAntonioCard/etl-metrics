@@ -630,5 +630,12 @@ public class MetricsQueryService {
 
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+     }
+
+    public boolean checkHeaderExists(String headerType) {
+        if (headerType == null || headerType.trim().isEmpty()) {
+            return false;
+        }
+        return metricsRepository.existsByOriginalTypeHeaderId(headerType.trim());
     }
 }

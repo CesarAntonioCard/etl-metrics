@@ -197,9 +197,10 @@ public class MetricsController {
     @PostMapping("/dlt/reprocess/{id}")
     public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(
             @PathVariable Long id,
-            @RequestParam(name = "targetTopicType", required = false) String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
+            @RequestParam(name = "targetTopicType", required = false) String targetTopicType,
+            @RequestParam(name = "customHeaderType", required = false) String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
 
-        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType);
+        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType, customHeaderType);
 
         if (response.isSuccess()) {
             log.warn("DLT ERROR REPROCESSED via API - id: {}", id);
@@ -289,6 +290,15 @@ public class MetricsController {
         DltPageResponseDTO pageResponse = metricsQueryService.getDltErrorsPaginated(
                 topic, microservice, status, errorType, search, page, size, loadFilters, loadDistinct);
         return ResponseEntity.ok(ApiDtoResponse.success(pageResponse));
+    }
+
+    @Operation(summary = "Check if header type exists",
+            description = "Checks if the header type exists in the metrics table")
+    @GetMapping("/dlt/check-header")
+    public ResponseEntity<ApiDtoResponse<Boolean>> checkHeaderExists(
+            @RequestParam("headerType") String headerType) {
+        boolean exists = metricsQueryService.checkHeaderExists(headerType);
+        return ResponseEntity.ok(ApiDtoResponse.success(exists));
     }
 
     @ExceptionHandler({

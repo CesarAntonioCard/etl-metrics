@@ -136,4 +136,6 @@ public interface MicroserviceTopicMetricsRepository extends JpaRepository<Micros
             WHERE topic_name = :topic
         """, nativeQuery = true)
     void incrementSuccessReprocessCount(@Param("topic")String topic);
+
+    boolean existsByOriginalTypeHeaderId(String originalTypeHeaderId);
 }

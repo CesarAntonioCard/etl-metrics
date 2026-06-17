@@ -336,6 +336,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const chkReconfirm = document.getElementById('chk-reprocess-reconfirm');
         const headerTypeDisplay = document.getElementById('reprocess-header-type-display');
         const headerTypeVal = document.getElementById('reprocess-header-type-val');
+        const inputHeaderType = document.getElementById('input-reprocess-header-type');
 
         if (reprocessContainer) {
             if (showReprocessOptions) {
@@ -353,8 +354,21 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     }
                 }
 
-                const validateReprocessSelection = () => {
+                if (inputHeaderType) {
+                    inputHeaderType.value = headerType || '';
+                }
+                 const validateReprocessSelection = () => {
                     const selectedVal = selectTopicType.value;
+                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+                    // Si el campo header type está vacío, deshabilitar botón
+                    if (!headerVal) {
+                        btnAction.disabled = true;
+                        btnAction.style.opacity = '0.5';
+                        btnAction.style.pointerEvents = 'none';
+                        return;
+                    }
+
                     if (selectedVal) {
                         warningBox.style.display = 'flex';
                         if (originalTopicName) {
@@ -383,6 +397,9 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
                 selectTopicType.onchange = validateReprocessSelection;
                 chkReconfirm.onchange = validateReprocessSelection;
+                if (inputHeaderType) {
+                    inputHeaderType.oninput = validateReprocessSelection;
+                }
                 validateReprocessSelection();
             } else {
                 reprocessContainer.style.display = 'none';
@@ -442,9 +459,28 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
         currentModalCleanup = cleanup;
 
-        btnAction.onclick = () => {
+        btnAction.onclick = async () => {
             const selectActionsVal = selectTopicType ? selectTopicType.value : '';
-            cleanup(showInput ? (inputEl ? inputEl.value : '') : (showReprocessOptions ? { confirmed: true, targetTopicType: selectActionsVal } : true));
+            const customHeaderTypeVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+            if (showReprocessOptions) {
+                if (!customHeaderTypeVal) {
+                    showToast('Validación', 'El campo cabecera (TypeId) no puede estar vacío.', 'warning');
+                    return;
+                }
+                try {
+                    const checkRes = await fetch(`${API_BASE}/dlt/check-header?headerType=${encodeURIComponent(customHeaderTypeVal)}`);
+                    const checkJson = await checkRes.json();
+                    if (checkJson.success && !checkJson.data) {
+                        const doubleConfirm = confirm(`La cabecera "${customHeaderTypeVal}" no existe en el registro de topics o no ha sido procesada aún.\n¿Estás seguro de que deseas enviar esta cabecera?`);
+                        if (!doubleConfirm) return;
+                    }
+                } catch (err) {
+                    console.error("Error al validar existencia de la cabecera:", err);
+                }
+            }
+
+            cleanup(showInput ? (inputEl ? inputEl.value : '') : (showReprocessOptions ? { confirmed: true, targetTopicType: selectActionsVal, customHeaderType: customHeaderTypeVal } : true));
         };
         btnCancel.onclick = () => cleanup(false);
         if (btnCancelExtra) {
@@ -604,7 +640,7 @@ function initControlListeners() {
         );
 
         if (confirmed) {
-            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType }, e.currentTarget);
+            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, e.currentTarget);
         }
     });
 
@@ -711,7 +747,8 @@ function initControlListeners() {
                 status: statusFilter,
                 errorType: typeFilter,
                 search: searchQuery,
-                targetTopicType: confirmed.targetTopicType
+                targetTopicType: confirmed.targetTopicType,
+                customHeaderType: confirmed.customHeaderType
             }, e.currentTarget);
         }
     });
@@ -2678,7 +2715,15 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
     logAction(`Enviando reprocesar DLT individual #${dltId}...`);
     
     const startTime = Date.now();
-    const url = `${API_BASE}/dlt/reprocess/${dltId}` + (confirmed.targetTopicType ? `?targetTopicType=${confirmed.targetTopicType}` : '');
+    const params = [];
+    if (confirmed.targetTopicType) {
+        params.push(`targetTopicType=${encodeURIComponent(confirmed.targetTopicType)}`);
+    }
+    if (confirmed.customHeaderType) {
+        params.push(`customHeaderType=${encodeURIComponent(confirmed.customHeaderType)}`);
+    }
+    const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+    const url = `${API_BASE}/dlt/reprocess/${dltId}${queryString}`;
     fetch(url, { method: 'POST' })
         .then(res => res.json())
         .then(response => {
@@ -2729,7 +2774,7 @@ window.triggerReprocessMS = async function(msName, btn) {
     );
     if (confirmed) {
         showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-        reprocessBatch({ type: 'MICROSERVICE', name: msName, targetTopicType: confirmed.targetTopicType }, btn);
+        reprocessBatch({ type: 'MICROSERVICE', name: msName, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, btn);
     }
 };
 
@@ -2742,7 +2787,7 @@ window.triggerReprocessTopic = async function(topicName, btn) {
     );
     if (confirmed) {
         showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-        reprocessBatch({ type: 'TOPIC', name: topicName, targetTopicType: confirmed.targetTopicType }, btn);
+        reprocessBatch({ type: 'TOPIC', name: topicName, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, btn);
     }
 };
 

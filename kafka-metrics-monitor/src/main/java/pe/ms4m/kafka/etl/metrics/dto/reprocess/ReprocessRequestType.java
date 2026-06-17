@@ -16,4 +16,5 @@ public class ReprocessRequestType {
     private String errorType;
     private String search;
     private String targetTopicType;
+    private String customHeaderType;
 }

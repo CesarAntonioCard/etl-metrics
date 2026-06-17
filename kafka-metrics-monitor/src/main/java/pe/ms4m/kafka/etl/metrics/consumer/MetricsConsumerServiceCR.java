@@ -317,24 +317,7 @@ public class MetricsConsumerServiceCR {
                     }
 
                     // Resolve the original header type ID
-                    String originalTypeHeaderId = null;
-                    Header typeHeader = record.headers().lastHeader("__OriginalTypeId__");
-                    if (typeHeader == null) {
-                        typeHeader = record.headers().lastHeader("__TypeId__");
-                    }
-                    if (typeHeader != null) {
-                        originalTypeHeaderId = new String(typeHeader.value());
-                    }
-
-                    if (originalTypeHeaderId == null && originalDltId != null) {
-                        originalTypeHeaderId = dltErrorsRepository.findById(originalDltId)
-                                .map(DltErrorEntity::getOriginalTypeHeaderId)
-                                .orElse(null);
-                    }
-
-                    if (originalTypeHeaderId == null) {
-                        originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
-                    }
+                    String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
 
                     if (dltIdHeader == null) {
                         String key = microservice + "|" + topic + "|" + (originalTypeHeaderId != null ? originalTypeHeaderId : "");
@@ -361,21 +344,48 @@ public class MetricsConsumerServiceCR {
                             errorMessage
                     );
 
-                    DltErrorEntity error = DltErrorEntity.builder()
-                            .id(originalDltId)
-                            .microserviceName(microservice)
-                            .topicName(topic)
-                            .errorType(errorType)
-                            .errorMessage(formattedMessage)
-                            .controlSenseId(valueRowC4MIdentifier)
-                            .originalTypeHeaderId(originalTypeHeaderId)
-                            .originalValue(originalValue)
-                            .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
-                            .reprocessCount(reprocessCount)
-                            .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
-                            .reprocessedSuccessfully(false)
-                            .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
-                            .build();
+                    DltErrorEntity error = null;
+                    if (originalDltId != null) {
+                        DltErrorEntity existing = dltErrorsRepository.findById(originalDltId).orElse(null);
+                        if (existing != null) {
+                            if (originalTypeHeaderId == null || originalTypeHeaderId.trim().isEmpty()) {
+                                originalTypeHeaderId = existing.getOriginalTypeHeaderId();
+                            }
+                            existing.setErrorType(errorType);
+                            existing.setErrorMessage(formattedMessage);
+                            existing.setLastReprocessedAt(LocalDateTime.now());
+                            existing.setReprocessedSuccessfully(false);
+                            existing.setLastReprocessResult("FAILED");
+                            existing.setTopicName(topic);
+                            existing.setReprocessCount(reprocessCount);
+                            existing.setOccurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()));
+                            existing.setOriginalTypeHeaderId(originalTypeHeaderId);
+                            if (originalValue != null && !originalValue.trim().isEmpty()) {
+                                existing.setOriginalValue(originalValue);
+                            }
+                            error = existing;
+
+                            sseService.broadcast("dlt", existing);
+                        }
+                    }
+
+                    if (error == null) {
+                        error = DltErrorEntity.builder()
+                                .id(originalDltId)
+                                .microserviceName(microservice)
+                                .topicName(topic)
+                                .errorType(errorType)
+                                .errorMessage(formattedMessage)
+                                .controlSenseId(valueRowC4MIdentifier)
+                                .originalTypeHeaderId(originalTypeHeaderId)
+                                .originalValue(originalValue)
+                                .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
+                                .reprocessCount(reprocessCount)
+                                .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
+                                .reprocessedSuccessfully(false)
+                                .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
+                                .build();
+                    }
 
                     errorsToSave.add(error);
 
