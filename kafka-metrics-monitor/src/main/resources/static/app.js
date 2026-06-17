@@ -334,8 +334,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 inputEl.style.display = 'none';
             }
         }
-
-        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
+        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
         const selectTopicType = document.getElementById('select-reprocess-topic-type');
         const warningBox = document.getElementById('reprocess-warning-box');
         const warningText = document.getElementById('reprocess-warning-text');
@@ -343,6 +342,8 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         const headerTypeDisplay = document.getElementById('reprocess-header-type-display');
         const headerTypeVal = document.getElementById('reprocess-header-type-val');
         const inputHeaderType = document.getElementById('input-reprocess-header-type');
+        const containerCustomTopic = document.getElementById('container-reprocess-custom-topic');
+        const inputCustomTopic = document.getElementById('input-reprocess-custom-topic');
 
         if (reprocessContainer) {
             if (showReprocessOptions) {
@@ -350,6 +351,8 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 selectTopicType.value = '';
                 chkReconfirm.checked = false;
                 warningBox.style.display = 'none';
+                if (containerCustomTopic) containerCustomTopic.style.display = 'none';
+                if (inputCustomTopic) inputCustomTopic.value = '';
 
                 if (headerTypeDisplay && headerTypeVal) {
                     if (headerType) {
@@ -363,7 +366,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 if (inputHeaderType) {
                     inputHeaderType.value = headerType || '';
                 }
-                 const validateReprocessSelection = () => {
+                const validateReprocessSelection = () => {
                     const selectedVal = selectTopicType.value;
                     const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
 
@@ -376,12 +379,27 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     }
 
                     if (selectedVal) {
+                        let actualVal = selectedVal;
+                        if (selectedVal === 'custom') {
+                            if (containerCustomTopic) containerCustomTopic.style.display = 'flex';
+                            actualVal = inputCustomTopic ? inputCustomTopic.value.trim() : '';
+                            if (!actualVal) {
+                                warningBox.style.display = 'none';
+                                btnAction.disabled = true;
+                                btnAction.style.opacity = '0.5';
+                                btnAction.style.pointerEvents = 'none';
+                                return;
+                            }
+                        } else {
+                            if (containerCustomTopic) containerCustomTopic.style.display = 'none';
+                        }
+
                         warningBox.style.display = 'flex';
                         if (originalTopicName) {
-                            const newTopicName = originalTopicName.replace(/\b(read|create|update|delete)\b/gi, selectedVal);
+                            const newTopicName = originalTopicName.replace(/\b(read|create|update|delete)\b/gi, actualVal);
                             warningText.innerHTML = `El mensaje será redireccionado de <strong>${originalTopicName}</strong> a <strong style="color: var(--success);">${newTopicName}</strong>.`;
                         } else {
-                            warningText.innerHTML = `Los mensajes serán redireccionados a los nuevos tópicos de tipo <strong style="color: var(--success);">${selectedVal.toUpperCase()}</strong>.`;
+                            warningText.innerHTML = `Los mensajes serán redireccionados a los nuevos tópicos de tipo <strong style="color: var(--success);">${actualVal.toUpperCase()}</strong>.`;
                         }
 
                         if (chkReconfirm.checked) {
@@ -394,6 +412,7 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                             btnAction.style.pointerEvents = 'none';
                         }
                     } else {
+                        if (containerCustomTopic) containerCustomTopic.style.display = 'none';
                         warningBox.style.display = 'none';
                         btnAction.disabled = false;
                         btnAction.style.opacity = '1';
@@ -405,6 +424,9 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 chkReconfirm.onchange = validateReprocessSelection;
                 if (inputHeaderType) {
                     inputHeaderType.oninput = validateReprocessSelection;
+                }
+                if (inputCustomTopic) {
+                    inputCustomTopic.oninput = validateReprocessSelection;
                 }
                 validateReprocessSelection();
             } else {
@@ -459,6 +481,8 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
             if (btnCancelExtra) btnCancelExtra.onclick = null;
             if (selectTopicType) selectTopicType.onchange = null;
             if (chkReconfirm) chkReconfirm.onchange = null;
+            if (inputHeaderType) inputHeaderType.oninput = null;
+            if (inputCustomTopic) inputCustomTopic.oninput = null;
             currentModalCleanup = null;
             resolve(result);
         }
@@ -466,13 +490,21 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         currentModalCleanup = cleanup;
 
         btnAction.onclick = async () => {
-            const selectActionsVal = selectTopicType ? selectTopicType.value : '';
+            let selectActionsVal = selectTopicType ? selectTopicType.value : '';
             const customHeaderTypeVal = inputHeaderType ? inputHeaderType.value.trim() : '';
 
             if (showReprocessOptions) {
                 if (!customHeaderTypeVal) {
                     showToast('Validación', 'El campo cabecera (TypeId) no puede estar vacío.', 'warning');
                     return;
+                }
+                if (selectActionsVal === 'custom') {
+                    const customTopicVal = inputCustomTopic ? inputCustomTopic.value.trim() : '';
+                    if (!customTopicVal) {
+                        showToast('Validación', 'El nombre de operación custom no puede estar vacío.', 'warning');
+                        return;
+                    }
+                    selectActionsVal = customTopicVal;
                 }
                 try {
                     const checkRes = await fetch(`${API_BASE}/dlt/check-header?headerType=${encodeURIComponent(customHeaderTypeVal)}`);
@@ -803,15 +835,22 @@ function initControlListeners() {
     // Reprocess All DLTs
     document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
         const pendingEl = document.getElementById('lbl-dlt-stat-pending');
+        const successEl = document.getElementById('lbl-dlt-stat-success');
+        const totalEl = document.getElementById('lbl-dlt-stat-total');
+        
         const pendingCount = pendingEl ? parseInt(pendingEl.textContent) || 0 : 0;
-        if (pendingCount === 0) {
-            showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
+        const successCount = successEl ? parseInt(successEl.textContent) || 0 : 0;
+        const totalCount = totalEl ? parseInt(totalEl.textContent) || 0 : 0;
+        const reprocessCount = Math.max(0, totalCount - successCount);
+
+        if (reprocessCount === 0) {
+            showToast('Información', 'No hay errores DLT para reprocesar.', 'info');
             return;
         }
         
         const confirmed = await showConfirmModal(
-            'Reprocesar Todos los Pendientes',
-            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${pendingCount} errores DLT pendientes en el sistema?`,
+            'Reprocesar Errores DLT',
+            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${reprocessCount} errores DLT no exitosos en el sistema?`,
             'warning',
             null, null, false, 'Escriba aquí...', '', null, true, null
         );

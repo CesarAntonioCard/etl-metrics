@@ -405,8 +405,8 @@
                             <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered" onclick="exportFilteredDltErrors()" title="Exportar todos los errores actuales (según filtros) a CSV">
                                 <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar CSV
                             </button>
-                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
-                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar Todos los Pendientes
+                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all" title="Reprocesar todos los errores (excepto exitosos)">
+                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar no Exitosos
                             </button>
                         </div>
                     </div>
@@ -517,7 +517,12 @@
                             <option value="create">CREATE</option>
                             <option value="update">UPDATE</option>
                             <option value="delete">DELETE</option>
+                            <option value="custom">OTRO (Personalizado)</option>
                         </select>
+                        <div id="container-reprocess-custom-topic" style="display: none; flex-direction: column; gap: 4px; margin-top: 8px;">
+                            <label for="input-reprocess-custom-topic" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Nombre de operación custom:</label>
+                            <input type="text" id="input-reprocess-custom-topic" class="input-custom" style="width: 100%;" placeholder="Ej: cud" />
+                        </div>
                         <!-- Warning reconfirmation box -->
                         <div id="reprocess-warning-box" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(245, 158, 11, 0.05); border-left: 3px solid var(--warning); padding: 8px 12px; border-radius: 0 6px 6px 0; margin-top: 4px;">
                             <span id="reprocess-warning-text" style="font-size: 0.78rem; color: #fde047; line-height: 1.4;">El mensaje será relanzado a un tópico modificado.</span>
