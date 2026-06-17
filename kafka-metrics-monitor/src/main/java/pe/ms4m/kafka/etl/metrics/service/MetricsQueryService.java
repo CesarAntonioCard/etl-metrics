@@ -39,7 +39,23 @@ public class MetricsQueryService {
      * Global metrics view: summary of all microservices
      */
     public GlobalMetricsDTO getGlobalMetrics() {
+        // Get active run topic filter
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        final String finalTopicFilter = topicFilter;
+
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.findAll();
+        if ("READ".equalsIgnoreCase(finalTopicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
 
         // Group by microservice
         Map<String, List<MicroserviceTopicMetricsEntity>> byMicroservice = allMetrics.stream()
@@ -61,17 +77,6 @@ public class MetricsQueryService {
                 .filter(m -> m.getDltCount() > 0)
                 .count();
 
-        // Get active run topic filter
-        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
-        String topicFilter = "TODOS";
-        if (!activeRuns.isEmpty()) {
-            topicFilter = activeRuns.get(0).getTopicFilter();
-            if (topicFilter == null) {
-                topicFilter = "TODOS";
-            }
-        }
-        final String finalTopicFilter = topicFilter;
-
         // Microservice summary
         List<MicroserviceSummaryDTO> microservices = new ArrayList<>();
         for (Map.Entry<String, List<MicroserviceTopicMetricsEntity>> entry : byMicroservice.entrySet()) {
@@ -86,7 +91,9 @@ public class MetricsQueryService {
             long msTopics = entry.getValue().size();
             long msTopicsDlt = entry.getValue().stream().filter(e -> e.getDltCount() > 0).count();
 
-            boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(msName, "IN_PROGRESS");
+            java.time.LocalDateTime threshold = java.time.LocalDateTime.now().minusMinutes(2);
+            boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalseAndLastReprocessedAtAfter(
+                    msName, "IN_PROGRESS", threshold);
 
             // Calculate last message timestamp for microservice based on filter
             Long msLastMessageTimestamp = entry.getValue().stream()
@@ -151,7 +158,21 @@ public class MetricsQueryService {
      * Specific microservice detail
      */
     public MicroserviceDetailDTO getMicroserviceDetail(String microserviceName) {
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+
         List<MicroserviceTopicMetricsEntity> metrics = metricsRepository.findByMicroserviceName(microserviceName);
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            metrics = metrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
 
         if (metrics.isEmpty()) {
             return null;
@@ -228,6 +249,20 @@ public class MetricsQueryService {
      * Specific topic metrics (all msgs, no limit)
      */
     public TopicMetricsDTO getTopicMetrics(String topicName) {
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            if (topicName == null || !topicName.toLowerCase().contains("read")) {
+                return null;
+            }
+        }
+
         List<MicroserviceTopicMetricsEntity> metrics = metricsRepository.findByTopicName(topicName);
 
         if (metrics.isEmpty()) {
@@ -274,6 +309,21 @@ public class MetricsQueryService {
         ResponseTopicsDTO response = new ResponseTopicsDTO();
         List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.findAll();
+
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
+
         processGetTopics(allMetrics, listTopicsDetail, response);
         return response;
     }
@@ -285,6 +335,21 @@ public class MetricsQueryService {
         ResponseTopicsDTO response = new ResponseTopicsDTO();
         List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.finByDLTIsCero(onlyDLTContain);
+
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
+
         processGetTopics(allMetrics, listTopicsDetail, response);
         return response;
     }

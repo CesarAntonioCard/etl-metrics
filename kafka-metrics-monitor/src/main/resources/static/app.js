@@ -1057,7 +1057,7 @@ function initRefreshMechanism() {
             selectRefresh.innerHTML = '<option value="-1" selected>SSE (Tiempo Real)</option>' + selectRefresh.innerHTML;
             selectRefresh.disabled = true;
         }
-        connectSSE();
+        updateActivityStatus('disconnected');
     }
 }
 
@@ -2085,12 +2085,13 @@ function triggerSseInactivityPrompt() {
 // Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
 function sortMicroservices(microservices) {
     if (!microservices) return [];
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     return [...microservices].sort((a, b) => {
         const aRemaining = a.msgDLQRemaining || 0;
         const bRemaining = b.msgDLQRemaining || 0;
         
-        const aProcessing = a.msgPending > 0 || !!a.reprocessing;
-        const bProcessing = b.msgPending > 0 || !!b.reprocessing;
+        const aProcessing = (isActiveRun && a.msgPending > 0) || !!a.reprocessing;
+        const bProcessing = (isActiveRun && b.msgPending > 0) || !!b.reprocessing;
 
         let aWeight = 2; // Healthy
         if (aRemaining > 0) aWeight = 0; // Alert DLT
@@ -2131,6 +2132,7 @@ function renderMicroserviceHealthChecklist() {
     }
 
     const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     sortedMs.forEach(ms => {
         const remaining = ms.msgDLQRemaining || 0;
         
@@ -2138,7 +2140,7 @@ function renderMicroserviceHealthChecklist() {
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
         
-        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
+        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
 
         if (isProcessing) {
             dotClass = 'health-dot-warning';
@@ -2183,6 +2185,7 @@ function renderMicroservicesView() {
     }
 
     const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     sortedMs.forEach(ms => {
         const card = document.createElement('div');
         card.className = 'ms-card';
@@ -2191,7 +2194,7 @@ function renderMicroservicesView() {
         const dltCount = ms.msgDLQRemaining;
         const isHealthy = dltCount === 0;
 
-        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
+        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';

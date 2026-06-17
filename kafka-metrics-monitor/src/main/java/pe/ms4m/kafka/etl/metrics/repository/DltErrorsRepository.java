@@ -81,5 +81,6 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     List<DltErrorEntity> findByMicroserviceNameOrderByOccurredAtDesc(String microserviceName);
     List<DltErrorEntity> findAllByOrderByOccurredAtDesc();
 
-    boolean existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(String microserviceName, String lastReprocessResult);
+    boolean existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalseAndLastReprocessedAtAfter(
+            String microserviceName, String lastReprocessResult, java.time.LocalDateTime lastReprocessedAt);
 }
