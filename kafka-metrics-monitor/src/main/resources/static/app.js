@@ -171,6 +171,12 @@ let dltFilterStatus = '';
 let dltFilterType = '';
 let dltFilterSearch = '';
 
+// Global DLT console filter modes (INCLUDE / EXCLUDE)
+let dltFilterMsMode = 'INCLUDE';
+let dltFilterTopicMode = 'INCLUDE';
+let dltFilterStatusMode = 'INCLUDE';
+let dltFilterTypeMode = 'INCLUDE';
+
 // Loading spinner helper
 function toggleButtonLoading(btn, isLoading, loadingText = 'Procesando...') {
     if (!btn) return;
@@ -590,6 +596,83 @@ function initControlListeners() {
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
+
+    // Toggle filter modes
+    ['ms', 'topic', 'status', 'type'].forEach(field => {
+        const btn = document.getElementById(`btn-mode-dlt-${field}`);
+        if (btn) {
+            btn.addEventListener('click', () => {
+                const currentMode = btn.textContent === 'INC' ? 'INCLUDE' : 'EXCLUDE';
+                const newMode = currentMode === 'INCLUDE' ? 'EXCLUDE' : 'INCLUDE';
+                
+                // Update button styles and text
+                btn.textContent = newMode === 'INCLUDE' ? 'INC' : 'EXC';
+                if (newMode === 'INCLUDE') {
+                    btn.classList.remove('mode-exclude');
+                    btn.classList.add('mode-include');
+                } else {
+                    btn.classList.remove('mode-include');
+                    btn.classList.add('mode-exclude');
+                }
+                
+                // Update state variable
+                if (field === 'ms') dltFilterMsMode = newMode;
+                else if (field === 'topic') dltFilterTopicMode = newMode;
+                else if (field === 'status') dltFilterStatusMode = newMode;
+                else if (field === 'type') dltFilterTypeMode = newMode;
+                
+                // Refresh list
+                dltCurrentPage = 1;
+                fetchDltList(true, true, false);
+            });
+        }
+    });
+
+    // Reset DLT filters button
+    const btnResetDlt = document.getElementById('btn-reset-dlt-filters');
+    if (btnResetDlt) {
+        btnResetDlt.addEventListener('click', () => {
+            dltFilterSearch = '';
+            dltFilterMs = '';
+            dltFilterTopic = '';
+            dltFilterStatus = '';
+            dltFilterType = '';
+            dltFilterMsMode = 'INCLUDE';
+            dltFilterTopicMode = 'INCLUDE';
+            dltFilterStatusMode = 'INCLUDE';
+            dltFilterTypeMode = 'INCLUDE';
+            
+            const searchInput = document.getElementById('input-search-dlt');
+            if (searchInput) searchInput.value = '';
+            
+            ['ms', 'topic', 'status', 'type'].forEach(field => {
+                const select = document.getElementById(`select-filter-dlt-${field}`);
+                if (select) select.value = '';
+                
+                const btn = document.getElementById(`btn-mode-dlt-${field}`);
+                if (btn) {
+                    btn.textContent = 'INC';
+                    btn.className = 'btn-filter-mode mode-include';
+                }
+            });
+            
+            dltCurrentPage = 1;
+            fetchDltList(true, true, false);
+        });
+    }
+
+    // Reset Topics filters button
+    const btnResetTopics = document.getElementById('btn-reset-topics-filters');
+    if (btnResetTopics) {
+        btnResetTopics.addEventListener('click', () => {
+            const searchInput = document.getElementById('input-search-topics');
+            if (searchInput) {
+                searchInput.value = '';
+                const event = new Event('input', { bubbles: true });
+                searchInput.dispatchEvent(event);
+            }
+        });
+    }
 
     // Reload DLT table manually
     const btnReloadDlt = document.getElementById('btn-reload-dlt-table');
@@ -1445,9 +1528,13 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
             page: isRealtimeUpdate ? 0 : dltCurrentPage - 1,
             size: isRealtimeUpdate ? 0 : dltPageSize,
             microservice: msFilter,
+            microserviceMode: dltFilterMsMode,
             topic: topicFilter,
+            topicMode: dltFilterTopicMode,
             status: statusFilter,
+            statusMode: dltFilterStatusMode,
             errorType: typeFilter,
+            errorTypeMode: dltFilterTypeMode,
             search: searchQuery,
             loadFilters: loadFilters,
             loadDistinct: loadDistinct

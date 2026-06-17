@@ -282,12 +282,17 @@
             <div id="view-topics" class="view-pane">
                 <div class="table-card">
                     <div class="table-controls">
-                        <!-- Redesigned Search group with separated icon column prefix -->
-                        <div class="search-group">
-                            <div class="search-group-icon">
-                                <i data-lucide="search"></i>
+                        <!-- Redesigned Search group with separated icon column prefix and reset button -->
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <div class="search-group">
+                                <div class="search-group-icon">
+                                    <i data-lucide="search"></i>
+                                </div>
+                                <input type="text" placeholder="Buscar topic o microservicio..." id="input-search-topics">
                             </div>
-                            <input type="text" placeholder="Buscar topic o microservicio..." id="input-search-topics">
+                            <button class="btn btn-secondary btn-sm" id="btn-reset-topics-filters" title="Limpiar búsqueda" style="padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                                <i data-lucide="x" style="width: 14px; height: 14px;"></i> Limpiar
+                            </button>
                         </div>
                         <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-topics-summary">Cargando topics...</span>
                     </div>
@@ -347,25 +352,40 @@
                                 </div>
                                 <input type="text" placeholder="Buscar ID, mensaje, payload..." id="input-search-dlt">
                             </div>
-                            <select id="select-filter-dlt-ms" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Microservicios</option>
-                            </select>
-                            <select id="select-filter-dlt-topic" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Topics</option>
-                            </select>
-                            <select id="select-filter-dlt-status" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Estados</option>
-                                <option value="PENDING">PENDING</option>
-                                <option value="IN_PROGRESS">IN_PROGRESS</option>
-                                <option value="SUCCESS">SUCCESS</option>
-                                <option value="FAILED">FAILED</option>
-                            </select>
-                            <select id="select-filter-dlt-type" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Tipos de Error</option>
-                            </select>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-ms" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-ms">
+                                    <option value="">Todos los Microservicios</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-topic" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-topic">
+                                    <option value="">Todos los Topics</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-status" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-status">
+                                    <option value="">Todos los Estados</option>
+                                    <option value="PENDING">PENDING</option>
+                                    <option value="IN_PROGRESS">IN_PROGRESS</option>
+                                    <option value="SUCCESS">SUCCESS</option>
+                                    <option value="FAILED">FAILED</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-type" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-type">
+                                    <option value="">Todos los Tipos de Error</option>
+                                </select>
+                            </div>
                             <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-dlt-summary">Cargando errores...</span>
                             <button class="btn btn-secondary btn-sm" id="btn-reload-dlt-table" title="Recargar tabla de errores" style="padding: 6px 10px; border-radius: 8px;">
                                 <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i>
+                            </button>
+                            <button class="btn btn-secondary btn-sm btn-outline-danger" id="btn-reset-dlt-filters" title="Restablecer todos los filtros" style="padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                                <i data-lucide="filter-x" style="width: 14px; height: 14px;"></i> Restablecer
                             </button>
                         </div>
                         <div style="display: flex; align-items: center; gap: 12px;">

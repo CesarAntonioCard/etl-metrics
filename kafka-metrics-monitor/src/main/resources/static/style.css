@@ -1917,5 +1917,74 @@ tr:hover td {
     color: var(--text-muted) !important;
 }
 
+/* Filtros avanzados con selector de modo */
+.filter-dropdown-wrapper {
+    display: flex;
+    align-items: center;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+    padding-right: 4px;
+    transition: border-color 0.2s ease;
+    height: 38px;
+}
+.filter-dropdown-wrapper:focus-within {
+    border-color: var(--primary);
+}
+.btn-filter-mode {
+    background: transparent;
+    border: none;
+    padding: 8px 10px;
+    font-size: 0.75rem;
+    font-weight: bold;
+    cursor: pointer;
+    border-right: 1px solid var(--border-color);
+    min-width: 42px;
+    transition: all 0.2s ease;
+    user-select: none;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.btn-filter-mode.mode-include {
+    color: var(--success);
+}
+.btn-filter-mode.mode-include:hover {
+    background: rgba(16, 185, 129, 0.1);
+}
+.btn-filter-mode.mode-exclude {
+    color: var(--danger);
+}
+.btn-filter-mode.mode-exclude:hover {
+    background: rgba(239, 68, 68, 0.1);
+}
+.filter-dropdown-wrapper select {
+    background-color: var(--bg-surface) !important;
+    border: none !important;
+    padding: 8px 12px !important;
+    color: white !important;
+    outline: none;
+    font-size: 0.9rem;
+    cursor: pointer;
+    height: 100%;
+}
+.filter-dropdown-wrapper select option {
+    background-color: var(--bg-surface) !important;
+    color: white !important;
+}
+.btn-outline-danger {
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    background: transparent;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+.btn-outline-danger:hover {
+    background: var(--danger);
+    color: white;
+}
+
 
 

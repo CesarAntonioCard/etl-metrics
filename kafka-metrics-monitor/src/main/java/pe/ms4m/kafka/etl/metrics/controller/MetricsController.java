@@ -279,16 +279,21 @@ public class MetricsController {
     @GetMapping("/dlt/list")
     public ResponseEntity<ApiDtoResponse<DltPageResponseDTO>> getDltErrors(
             @RequestParam(required = false) String topic,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String topicMode,
             @RequestParam(required = false) String microservice,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String microserviceMode,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String statusMode,
             @RequestParam(required = false) String errorType,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String errorTypeMode,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size,
             @RequestParam(defaultValue = "false") boolean loadFilters,
             @RequestParam(defaultValue = "false") boolean loadDistinct) {
         DltPageResponseDTO pageResponse = metricsQueryService.getDltErrorsPaginated(
-                topic, microservice, status, errorType, search, page, size, loadFilters, loadDistinct);
+                topic, topicMode, microservice, microserviceMode, status, statusMode, errorType, errorTypeMode,
+                search, page, size, loadFilters, loadDistinct);
         return ResponseEntity.ok(ApiDtoResponse.success(pageResponse));
     }
 

@@ -450,8 +450,15 @@ public class MetricsQueryService {
                 .collect(Collectors.toList());
     }
 
-    public DltPageResponseDTO getDltErrorsPaginated(String topic, String microservice, String status, String errorType, String search, int page, int size, boolean loadFilters, boolean loadDistinct) {
-        Specification<DltErrorEntity> spec = buildDltSpecification(topic, microservice, status, errorType, search);
+    public DltPageResponseDTO getDltErrorsPaginated(
+            String topic, String topicMode,
+            String microservice, String microserviceMode,
+            String status, String statusMode,
+            String errorType, String errorTypeMode,
+            String search, int page, int size,
+            boolean loadFilters, boolean loadDistinct) {
+        Specification<DltErrorEntity> spec = buildDltSpecification(
+                topic, topicMode, microservice, microserviceMode, status, statusMode, errorType, errorTypeMode, search);
         
         List<DltStatusDTO> items = new ArrayList<>();
         long totalItems = 0;
@@ -493,7 +500,8 @@ public class MetricsQueryService {
         List<String> distinctErrorTypes = null;
 
         if (loadFilters) {
-            Specification<DltErrorEntity> statsSpec = buildDltSpecification(topic, microservice, null, errorType, search);
+            Specification<DltErrorEntity> statsSpec = buildDltSpecification(
+                    topic, topicMode, microservice, microserviceMode, null, null, errorType, errorTypeMode, search);
 
             // Optimize count queries into a single conditional aggregation query
             jakarta.persistence.criteria.CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -544,8 +552,8 @@ public class MetricsQueryService {
 
             if (loadDistinct) {
                 distinctMicroservices = dltErrorsRepository.findDistinctMicroservices();
-                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice);
-                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, topic);
+                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice, microserviceMode);
+                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, microserviceMode, topic, topicMode);
             }
         }
 
@@ -564,46 +572,79 @@ public class MetricsQueryService {
                 .build();
     }
 
-    private Specification<DltErrorEntity> buildDltSpecification(String topic, String microservice, String status, String errorType, String search) {
+    private Specification<DltErrorEntity> buildDltSpecification(
+            String topic, String topicMode,
+            String microservice, String microserviceMode,
+            String status, String statusMode,
+            String errorType, String errorTypeMode,
+            String search) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
             if (topic != null && !topic.isEmpty()) {
-                predicates.add(cb.equal(root.get("topicName"), topic));
+                if ("EXCLUDE".equalsIgnoreCase(topicMode)) {
+                    predicates.add(cb.notEqual(root.get("topicName"), topic));
+                } else {
+                    predicates.add(cb.equal(root.get("topicName"), topic));
+                }
             }
             if (microservice != null && !microservice.isEmpty()) {
-                predicates.add(cb.equal(root.get("microserviceName"), microservice));
+                if ("EXCLUDE".equalsIgnoreCase(microserviceMode)) {
+                    predicates.add(cb.notEqual(root.get("microserviceName"), microservice));
+                } else {
+                    predicates.add(cb.equal(root.get("microserviceName"), microservice));
+                }
             }
             if (errorType != null && !errorType.isEmpty()) {
+                Predicate basePredicate;
                 if (errorType.contains(".")) {
-                    predicates.add(cb.equal(root.get("errorType"), errorType));
+                    basePredicate = cb.equal(root.get("errorType"), errorType);
                 } else {
-                    predicates.add(cb.or(
+                    basePredicate = cb.or(
                             cb.equal(root.get("errorType"), errorType),
                             cb.like(root.get("errorType"), "%." + errorType)
-                    ));
+                    );
+                }
+                if ("EXCLUDE".equalsIgnoreCase(errorTypeMode)) {
+                    predicates.add(cb.not(basePredicate));
+                } else {
+                    predicates.add(basePredicate);
                 }
             }
 
             if (status != null && !status.isEmpty()) {
+                Predicate statusPredicate = null;
                 switch (status.toUpperCase()) {
                     case "SUCCESS":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), true));
+                        statusPredicate = cb.equal(root.get("reprocessedSuccessfully"), true);
                         break;
                     case "IN_PROGRESS":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS"));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS")
+                        );
                         break;
                     case "FAILED":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
-                        predicates.add(cb.greaterThan(root.get("reprocessCount"), 0));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                            cb.greaterThan(root.get("reprocessCount"), 0)
+                        );
                         break;
                     case "PENDING":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
-                        predicates.add(cb.equal(root.get("reprocessCount"), 0));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                            cb.equal(root.get("reprocessCount"), 0)
+                        );
                         break;
+                }
+                if (statusPredicate != null) {
+                    if ("EXCLUDE".equalsIgnoreCase(statusMode)) {
+                        predicates.add(cb.not(statusPredicate));
+                    } else {
+                        predicates.add(statusPredicate);
+                    }
                 }
             }
 
