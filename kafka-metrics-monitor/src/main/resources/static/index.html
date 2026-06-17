@@ -77,6 +77,9 @@
                 <div class="refresh-status">
                     <div class="pulse-indicator"></div>
                     <span id="txt-status-text" style="font-weight: 700; margin-right: 6px; font-size: 0.8rem; color: var(--success); transition: color 0.3s ease;">SUCCESS</span>
+                    <select id="select-status-actions" class="select-status-actions">
+                        <option value="" disabled selected>Acciones</option>
+                    </select>
                     <span style="color: var(--border-color); margin: 0 4px;">|</span>
                     <span id="txt-last-update">Actualizado: --:--:--</span>
                 </div>
@@ -279,12 +282,17 @@
             <div id="view-topics" class="view-pane">
                 <div class="table-card">
                     <div class="table-controls">
-                        <!-- Redesigned Search group with separated icon column prefix -->
-                        <div class="search-group">
-                            <div class="search-group-icon">
-                                <i data-lucide="search"></i>
+                        <!-- Redesigned Search group with separated icon column prefix and reset button -->
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <div class="search-group">
+                                <div class="search-group-icon">
+                                    <i data-lucide="search"></i>
+                                </div>
+                                <input type="text" placeholder="Buscar topic o microservicio..." id="input-search-topics">
                             </div>
-                            <input type="text" placeholder="Buscar topic o microservicio..." id="input-search-topics">
+                            <button class="btn btn-secondary btn-sm" id="btn-reset-topics-filters" title="Limpiar búsqueda" style="padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                                <i data-lucide="x" style="width: 14px; height: 14px;"></i> Limpiar
+                            </button>
                         </div>
                         <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-topics-summary">Cargando topics...</span>
                     </div>
@@ -344,23 +352,41 @@
                                 </div>
                                 <input type="text" placeholder="Buscar ID, mensaje, payload..." id="input-search-dlt">
                             </div>
-                            <select id="select-filter-dlt-ms" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Microservicios</option>
-                            </select>
-                            <select id="select-filter-dlt-topic" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Topics</option>
-                            </select>
-                            <select id="select-filter-dlt-status" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Estados</option>
-                                <option value="PENDING">PENDING</option>
-                                <option value="IN_PROGRESS">IN_PROGRESS</option>
-                                <option value="SUCCESS">SUCCESS</option>
-                                <option value="FAILED">FAILED</option>
-                            </select>
-                            <select id="select-filter-dlt-type" style="background: var(--bg-surface); color: white; border: 1px solid var(--border-color); padding: 8px 12px; border-radius: 8px; outline: none; font-size: 0.9rem;">
-                                <option value="">Todos los Tipos de Error</option>
-                            </select>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-ms" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-ms">
+                                    <option value="">Todos los Microservicios</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-topic" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-topic">
+                                    <option value="">Todos los Topics</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-status" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-status">
+                                    <option value="">Todos los Estados</option>
+                                    <option value="PENDING">PENDING</option>
+                                    <option value="IN_PROGRESS">IN_PROGRESS</option>
+                                    <option value="SUCCESS">SUCCESS</option>
+                                    <option value="FAILED">FAILED</option>
+                                </select>
+                            </div>
+                            <div class="filter-dropdown-wrapper">
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-type" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <select id="select-filter-dlt-type">
+                                    <option value="">Todos los Tipos de Error</option>
+                                </select>
+                            </div>
                             <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-dlt-summary">Cargando errores...</span>
+                            <button class="btn btn-secondary btn-sm" id="btn-reload-dlt-table" title="Recargar tabla de errores" style="padding: 6px 10px; border-radius: 8px;">
+                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i>
+                            </button>
+                            <button class="btn btn-secondary btn-sm btn-outline-danger" id="btn-reset-dlt-filters" title="Restablecer todos los filtros" style="padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                                <i data-lucide="filter-x" style="width: 14px; height: 14px;"></i> Restablecer
+                            </button>
                         </div>
                         <div style="display: flex; align-items: center; gap: 12px;">
                             <!-- Bulk actions -->
@@ -379,8 +405,8 @@
                             <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered" onclick="exportFilteredDltErrors()" title="Exportar todos los errores actuales (según filtros) a CSV">
                                 <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar CSV
                             </button>
-                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all">
-                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar Todos los Pendientes
+                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all" title="Reprocesar todos los errores (excepto exitosos)">
+                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar no Exitosos
                             </button>
                         </div>
                     </div>
@@ -473,10 +499,59 @@
                 <div class="confirm-modal-icon-container" id="confirm-modal-icon-bg">
                     <i id="confirm-modal-icon" data-lucide="help-circle"></i>
                 </div>
-                <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1;">
+                <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1; min-width: 0;">
                     <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
-                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5;">¿Estás seguro de que deseas continuar con esta acción?</p>
+                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; overflow-wrap: break-word; word-break: break-word;">¿Estás seguro de que deseas continuar con esta acción?</p>
                     <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
+                    <!-- Reprocessing topic target selectors (hidden by default) -->
+                    <div id="confirm-modal-reprocess-container" style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <div id="reprocess-header-type-display" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px; overflow-wrap: break-word; word-break: break-word;">
+                            Cabecera (TypeId): <strong id="reprocess-header-type-val" style="color: var(--primary); word-break: break-all;">N/A</strong>
+                        </div>
+                        <label for="input-reprocess-header-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-top: 4px;">Cabecera a enviar (TypeId):</label>
+                        <input type="text" id="input-reprocess-header-type" class="input-custom" style="width: 100%; margin-bottom: 4px;" placeholder="Ej: pe.ms4m.kafka.etl.metrics.dto.LevelEntity" />
+                        <label for="select-reprocess-topic-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de tópico:</label>
+                        <select id="select-reprocess-topic-type" class="select-custom" style="width: 100%;">
+                            <option value="" selected>Mantener Original</option>
+                            <option value="read">READ</option>
+                            <option value="create">CREATE</option>
+                            <option value="update">UPDATE</option>
+                            <option value="delete">DELETE</option>
+                            <option value="custom">OTRO (Personalizado)</option>
+                        </select>
+                        <div id="container-reprocess-custom-topic" style="display: none; flex-direction: column; gap: 4px; margin-top: 8px;">
+                            <label for="input-reprocess-custom-topic" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Nombre de operación custom:</label>
+                            <input type="text" id="input-reprocess-custom-topic" class="input-custom" style="width: 100%;" placeholder="Ej: cud" />
+                        </div>
+                        <!-- Warning reconfirmation box -->
+                        <div id="reprocess-warning-box" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(245, 158, 11, 0.05); border-left: 3px solid var(--warning); padding: 8px 12px; border-radius: 0 6px 6px 0; margin-top: 4px;">
+                            <span id="reprocess-warning-text" style="font-size: 0.78rem; color: #fde047; line-height: 1.4;">El mensaje será relanzado a un tópico modificado.</span>
+                            <label class="checkbox-container" style="font-size: 0.78rem; color: var(--text-main); margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                                <input type="checkbox" id="chk-reprocess-reconfirm">
+                                <span class="checkbox-custom"><i data-lucide="check"></i></span>
+                                <span>Reconfirmar envío a este nuevo tópico</span>
+                            </label>
+                        </div>
+                    </div>
+                    <!-- Batch reprocessing info/warnings (hidden by default) -->
+                    <div id="confirm-modal-batch-info" style="display: none; flex-direction: column; gap: 8px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-main);">
+                            <span>Mensajes con cabecera (se enviarán):</span>
+                            <strong id="batch-send-count" style="color: var(--success);">0</strong>
+                        </div>
+                        <div id="batch-no-header-warning" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(239, 68, 68, 0.05); border-left: 3px solid var(--danger); padding: 8px 12px; border-radius: 0 6px 6px 0;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                                <span style="font-size: 0.78rem; color: #f87171; font-weight: 600;">Se encontraron <span id="batch-no-header-count">0</span> mensajes sin cabecera (no se enviarán)</span>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-no-header-list" style="padding: 2px 6px; font-size: 0.72rem; border-radius: 4px;">Ver lista</button>
+                            </div>
+                            <div id="batch-no-header-list-container" style="display: none; flex-direction: column; gap: 6px; margin-top: 4px;">
+                                <textarea id="batch-no-header-ids" class="input-custom" style="width: 100%; height: 80px; font-family: 'Fira Code', monospace; font-size: 0.75rem; resize: vertical;" readonly></textarea>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-no-header-ids" style="align-self: flex-end; padding: 2px 6px; font-size: 0.72rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;">
+                                    <i data-lucide="copy" style="width: 12px; height: 12px;"></i> Copiar IDs
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">

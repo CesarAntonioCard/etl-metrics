@@ -106,6 +106,7 @@ let levelRunsSortDir = 'desc';
 let expandedLevelRunIds = new Set();
 let levelRunChartModes = {}; // e.g. { runId: 'bar' | 'circle' }
 let lastLevelTimerTick = null;
+let currentActionsState = ''; // 'running', 'paused', 'stopped'
 
 // Throttled API wrappers to prevent network flooding during high SSE throughput
 const throttledFetchGlobalMetrics = throttle(fetchGlobalMetrics, 5000);
@@ -169,6 +170,12 @@ let dltFilterTopic = '';
 let dltFilterStatus = '';
 let dltFilterType = '';
 let dltFilterSearch = '';
+
+// Global DLT console filter modes (INCLUDE / EXCLUDE)
+let dltFilterMsMode = 'INCLUDE';
+let dltFilterTopicMode = 'INCLUDE';
+let dltFilterStatusMode = 'INCLUDE';
+let dltFilterTypeMode = 'INCLUDE';
 
 // Loading spinner helper
 function toggleButtonLoading(btn, isLoading, loadingText = 'Procesando...') {
@@ -289,7 +296,10 @@ function restoreSidebarState() {
 }
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
-function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null) {
+function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null, batchInfo = null) {
+    if (typeof currentModalCleanup === 'function') {
+        currentModalCleanup(false);
+    }
     return new Promise((resolve) => {
         const modal = document.getElementById('custom-confirm-modal');
         const box = document.getElementById('confirm-modal-box');
@@ -325,6 +335,185 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                 setTimeout(() => inputEl.focus(), 50);
             } else {
                 inputEl.style.display = 'none';
+            }
+        }
+        const reprocessContainer = document.getElementById('confirm-modal-reprocess-container');
+        const selectTopicType = document.getElementById('select-reprocess-topic-type');
+        const warningBox = document.getElementById('reprocess-warning-box');
+        const warningText = document.getElementById('reprocess-warning-text');
+        const chkReconfirm = document.getElementById('chk-reprocess-reconfirm');
+        const headerTypeDisplay = document.getElementById('reprocess-header-type-display');
+        const headerTypeVal = document.getElementById('reprocess-header-type-val');
+        const inputHeaderType = document.getElementById('input-reprocess-header-type');
+        const containerCustomTopic = document.getElementById('container-reprocess-custom-topic');
+        const inputCustomTopic = document.getElementById('input-reprocess-custom-topic');
+
+        const batchInfoContainer = document.getElementById('confirm-modal-batch-info');
+        const batchSendCount = document.getElementById('batch-send-count');
+        const batchNoHeaderWarning = document.getElementById('batch-no-header-warning');
+        const batchNoHeaderCount = document.getElementById('batch-no-header-count');
+        const btnToggleNoHeaderList = document.getElementById('btn-toggle-no-header-list');
+        const batchNoHeaderListContainer = document.getElementById('batch-no-header-list-container');
+        const batchNoHeaderIdsTextarea = document.getElementById('batch-no-header-ids');
+        const btnCopyNoHeaderIds = document.getElementById('btn-copy-no-header-ids');
+
+        if (batchInfoContainer) {
+            if (batchInfo) {
+                batchInfoContainer.style.display = 'flex';
+                if (batchSendCount) batchSendCount.textContent = formatNum(batchInfo.sendCount);
+
+                if (batchInfo.noHeaderIds && batchInfo.noHeaderIds.length > 0) {
+                    if (batchNoHeaderWarning) batchNoHeaderWarning.style.display = 'flex';
+                    if (batchNoHeaderCount) batchNoHeaderCount.textContent = formatNum(batchInfo.noHeaderIds.length);
+                    if (batchNoHeaderIdsTextarea) {
+                        batchNoHeaderIdsTextarea.value = batchInfo.noHeaderIds.join(', ');
+                    }
+                    if (batchNoHeaderListContainer) batchNoHeaderListContainer.style.display = 'none';
+                    if (btnToggleNoHeaderList) btnToggleNoHeaderList.textContent = 'Ver lista';
+                } else {
+                    if (batchNoHeaderWarning) batchNoHeaderWarning.style.display = 'none';
+                }
+
+                if (btnToggleNoHeaderList) {
+                    btnToggleNoHeaderList.onclick = (ev) => {
+                        ev.preventDefault();
+                        if (batchNoHeaderListContainer) {
+                            const isHidden = batchNoHeaderListContainer.style.display === 'none';
+                            batchNoHeaderListContainer.style.display = isHidden ? 'flex' : 'none';
+                            btnToggleNoHeaderList.textContent = isHidden ? 'Ocultar lista' : 'Ver lista';
+                        }
+                    };
+                }
+
+                if (btnCopyNoHeaderIds) {
+                    btnCopyNoHeaderIds.onclick = (ev) => {
+                        ev.preventDefault();
+                        if (batchNoHeaderIdsTextarea) {
+                            navigator.clipboard.writeText(batchNoHeaderIdsTextarea.value).then(() => {
+                                showToast('Copiado', 'Lista de IDs copiada al portapapeles.', 'info');
+                            }).catch(err => {
+                                showToast('Error', 'No se pudo copiar el texto.', 'error');
+                            });
+                        }
+                    };
+                }
+            } else {
+                batchInfoContainer.style.display = 'none';
+            }
+        }
+
+        if (reprocessContainer) {
+            if (showReprocessOptions) {
+                reprocessContainer.style.display = 'flex';
+                selectTopicType.value = '';
+                chkReconfirm.checked = false;
+                warningBox.style.display = 'none';
+                if (containerCustomTopic) containerCustomTopic.style.display = 'none';
+                if (inputCustomTopic) inputCustomTopic.value = '';
+
+                if (headerTypeDisplay && headerTypeVal) {
+                    if (headerType) {
+                        headerTypeDisplay.style.display = 'block';
+                        headerTypeVal.textContent = headerType;
+                    } else {
+                        headerTypeDisplay.style.display = 'none';
+                    }
+                }
+
+                if (inputHeaderType) {
+                    inputHeaderType.value = headerType || '';
+                }
+                const validateReprocessSelection = () => {
+                    if (batchInfo && batchInfo.sendCount === 0) {
+                        btnAction.disabled = true;
+                        btnAction.style.opacity = '0.5';
+                        btnAction.style.pointerEvents = 'none';
+                        return;
+                    }
+
+                    const selectedVal = selectTopicType.value;
+                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+                    // Si el campo header type está vacío, deshabilitar botón
+                    if (!headerVal) {
+                        btnAction.disabled = true;
+                        btnAction.style.opacity = '0.5';
+                        btnAction.style.pointerEvents = 'none';
+                        return;
+                    }
+
+                    if (selectedVal) {
+                        let actualVal = selectedVal;
+                        if (selectedVal === 'custom') {
+                            if (containerCustomTopic) containerCustomTopic.style.display = 'flex';
+                            actualVal = inputCustomTopic ? inputCustomTopic.value.trim() : '';
+                            if (!actualVal) {
+                                warningBox.style.display = 'none';
+                                btnAction.disabled = true;
+                                btnAction.style.opacity = '0.5';
+                                btnAction.style.pointerEvents = 'none';
+                                return;
+                            }
+                        } else {
+                            if (containerCustomTopic) containerCustomTopic.style.display = 'none';
+                        }
+
+                        warningBox.style.display = 'flex';
+                        if (originalTopicName) {
+                            const newTopicName = originalTopicName.replace(/\b(read|create|update|delete)\b/gi, actualVal);
+                            warningText.innerHTML = `El mensaje será redireccionado de <strong>${originalTopicName}</strong> a <strong style="color: var(--success);">${newTopicName}</strong>.`;
+                        } else {
+                            warningText.innerHTML = `Los mensajes serán redireccionados a los nuevos tópicos de tipo <strong style="color: var(--success);">${actualVal.toUpperCase()}</strong>.`;
+                        }
+
+                        if (chkReconfirm.checked) {
+                            btnAction.disabled = false;
+                            btnAction.style.opacity = '1';
+                            btnAction.style.pointerEvents = 'auto';
+                        } else {
+                            btnAction.disabled = true;
+                            btnAction.style.opacity = '0.5';
+                            btnAction.style.pointerEvents = 'none';
+                        }
+                    } else {
+                        if (containerCustomTopic) containerCustomTopic.style.display = 'none';
+                        warningBox.style.display = 'none';
+                        btnAction.disabled = false;
+                        btnAction.style.opacity = '1';
+                        btnAction.style.pointerEvents = 'auto';
+                    }
+                };
+
+                selectTopicType.onchange = validateReprocessSelection;
+                chkReconfirm.onchange = validateReprocessSelection;
+                if (inputHeaderType) {
+                    inputHeaderType.oninput = validateReprocessSelection;
+                }
+                if (inputCustomTopic) {
+                    inputCustomTopic.oninput = validateReprocessSelection;
+                }
+                validateReprocessSelection();
+            } else {
+                reprocessContainer.style.display = 'none';
+                if (batchInfo && batchInfo.sendCount === 0) {
+                    btnAction.disabled = true;
+                    btnAction.style.opacity = '0.5';
+                    btnAction.style.pointerEvents = 'none';
+                } else {
+                    btnAction.disabled = false;
+                    btnAction.style.opacity = '1';
+                    btnAction.style.pointerEvents = 'auto';
+                }
+            }
+        } else {
+            if (batchInfo && batchInfo.sendCount === 0) {
+                btnAction.disabled = true;
+                btnAction.style.opacity = '0.5';
+                btnAction.style.pointerEvents = 'none';
+            } else {
+                btnAction.disabled = false;
+                btnAction.style.opacity = '1';
+                btnAction.style.pointerEvents = 'auto';
             }
         }
 
@@ -366,13 +555,51 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
             btnAction.onclick = null;
             btnCancel.onclick = null;
             if (btnCancelExtra) btnCancelExtra.onclick = null;
+            if (selectTopicType) selectTopicType.onchange = null;
+            if (chkReconfirm) chkReconfirm.onchange = null;
+            if (inputHeaderType) inputHeaderType.oninput = null;
+            if (inputCustomTopic) inputCustomTopic.oninput = null;
+
+            if (btnToggleNoHeaderList) btnToggleNoHeaderList.onclick = null;
+            if (btnCopyNoHeaderIds) btnCopyNoHeaderIds.onclick = null;
+
             currentModalCleanup = null;
             resolve(result);
         }
 
         currentModalCleanup = cleanup;
 
-        btnAction.onclick = () => cleanup(showInput ? (inputEl ? inputEl.value : '') : true);
+        btnAction.onclick = async () => {
+            let selectActionsVal = selectTopicType ? selectTopicType.value : '';
+            const customHeaderTypeVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+            if (showReprocessOptions) {
+                if (!customHeaderTypeVal) {
+                    showToast('Validación', 'El campo cabecera (TypeId) no puede estar vacío.', 'warning');
+                    return;
+                }
+                if (selectActionsVal === 'custom') {
+                    const customTopicVal = inputCustomTopic ? inputCustomTopic.value.trim() : '';
+                    if (!customTopicVal) {
+                        showToast('Validación', 'El nombre de operación custom no puede estar vacío.', 'warning');
+                        return;
+                    }
+                    selectActionsVal = customTopicVal;
+                }
+                try {
+                    const checkRes = await fetch(`${API_BASE}/dlt/check-header?headerType=${encodeURIComponent(customHeaderTypeVal)}`);
+                    const checkJson = await checkRes.json();
+                    if (checkJson.success && !checkJson.data) {
+                        const doubleConfirm = confirm(`La cabecera "${customHeaderTypeVal}" no existe en el registro de topics o no ha sido procesada aún.\n¿Estás seguro de que deseas enviar esta cabecera?`);
+                        if (!doubleConfirm) return;
+                    }
+                } catch (err) {
+                    console.error("Error al validar existencia de la cabecera:", err);
+                }
+            }
+
+            cleanup(showInput ? (inputEl ? inputEl.value : '') : (showReprocessOptions ? { confirmed: true, targetTopicType: selectActionsVal, customHeaderType: customHeaderTypeVal } : true));
+        };
         btnCancel.onclick = () => cleanup(false);
         if (btnCancelExtra) {
             btnCancelExtra.onclick = () => cleanup('cancel');
@@ -482,6 +709,103 @@ function initControlListeners() {
         fetchDltList(true, true, false);
     });
 
+    // Toggle filter modes
+    ['ms', 'topic', 'status', 'type'].forEach(field => {
+        const btn = document.getElementById(`btn-mode-dlt-${field}`);
+        if (btn) {
+            btn.addEventListener('click', () => {
+                const currentMode = btn.textContent === 'INC' ? 'INCLUDE' : 'EXCLUDE';
+                const newMode = currentMode === 'INCLUDE' ? 'EXCLUDE' : 'INCLUDE';
+                
+                // Update button styles and text
+                btn.textContent = newMode === 'INCLUDE' ? 'INC' : 'EXC';
+                if (newMode === 'INCLUDE') {
+                    btn.classList.remove('mode-exclude');
+                    btn.classList.add('mode-include');
+                } else {
+                    btn.classList.remove('mode-include');
+                    btn.classList.add('mode-exclude');
+                }
+                
+                // Update state variable
+                if (field === 'ms') dltFilterMsMode = newMode;
+                else if (field === 'topic') dltFilterTopicMode = newMode;
+                else if (field === 'status') dltFilterStatusMode = newMode;
+                else if (field === 'type') dltFilterTypeMode = newMode;
+                
+                // Refresh list
+                dltCurrentPage = 1;
+                fetchDltList(true, true, false);
+            });
+        }
+    });
+
+    // Reset DLT filters button
+    const btnResetDlt = document.getElementById('btn-reset-dlt-filters');
+    if (btnResetDlt) {
+        btnResetDlt.addEventListener('click', () => {
+            dltFilterSearch = '';
+            dltFilterMs = '';
+            dltFilterTopic = '';
+            dltFilterStatus = '';
+            dltFilterType = '';
+            dltFilterMsMode = 'INCLUDE';
+            dltFilterTopicMode = 'INCLUDE';
+            dltFilterStatusMode = 'INCLUDE';
+            dltFilterTypeMode = 'INCLUDE';
+            
+            const searchInput = document.getElementById('input-search-dlt');
+            if (searchInput) searchInput.value = '';
+            
+            ['ms', 'topic', 'status', 'type'].forEach(field => {
+                const select = document.getElementById(`select-filter-dlt-${field}`);
+                if (select) select.value = '';
+                
+                const btn = document.getElementById(`btn-mode-dlt-${field}`);
+                if (btn) {
+                    btn.textContent = 'INC';
+                    btn.className = 'btn-filter-mode mode-include';
+                }
+            });
+            
+            dltCurrentPage = 1;
+            fetchDltList(true, true, false);
+        });
+    }
+
+    // Reset Topics filters button
+    const btnResetTopics = document.getElementById('btn-reset-topics-filters');
+    if (btnResetTopics) {
+        btnResetTopics.addEventListener('click', () => {
+            const searchInput = document.getElementById('input-search-topics');
+            if (searchInput) {
+                searchInput.value = '';
+                const event = new Event('input', { bubbles: true });
+                searchInput.dispatchEvent(event);
+            }
+        });
+    }
+
+    // Reload DLT table manually
+    const btnReloadDlt = document.getElementById('btn-reload-dlt-table');
+    if (btnReloadDlt) {
+        btnReloadDlt.addEventListener('click', () => {
+            const icon = btnReloadDlt.querySelector('i');
+            if (icon) {
+                icon.style.transform = 'rotate(360deg)';
+                icon.style.transition = 'transform 0.5s ease';
+            }
+            fetchDltList(true, true, false).then(() => {
+                if (icon) {
+                    setTimeout(() => {
+                        icon.style.transform = 'none';
+                        icon.style.transition = 'none';
+                    }, 500);
+                }
+            });
+        });
+    }
+
     // Select all checkbox in DLT Table
     document.getElementById('chk-select-all').addEventListener('change', (e) => {
         const checked = e.target.checked;
@@ -506,11 +830,12 @@ function initControlListeners() {
         const confirmed = await showConfirmModal(
             'Reprocesar Seleccionados',
             `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados?`,
-            'warning'
+            'warning',
+            null, null, false, 'Escriba aquí...', '', null, true, null
         );
 
         if (confirmed) {
-            reprocessBatch({ type: 'IDS', ids }, e.currentTarget);
+            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, e.currentTarget);
         }
     });
 
@@ -587,38 +912,121 @@ function initControlListeners() {
         });
     });
 
-    // Reprocess All DLTs
+    // Reprocess All DLTs (Filtered Batch Reprocess)
     document.getElementById('btn-reprocess-all').addEventListener('click', async (e) => {
-        const pendingEl = document.getElementById('lbl-dlt-stat-pending');
-        const pendingCount = pendingEl ? parseInt(pendingEl.textContent) || 0 : 0;
-        if (pendingCount === 0) {
-            showToast('Información', 'No hay errores DLT pendientes para reprocesar.', 'info');
-            return;
-        }
-        
-        const confirmed = await showConfirmModal(
-            'Reprocesar Todos los Pendientes',
-            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los ${pendingCount} errores DLT pendientes en el sistema?`,
-            'warning'
-        );
+        const btn = e.currentTarget;
+        toggleButtonLoading(btn, true, 'Analizando...');
 
-        if (confirmed) {
+        try {
             const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
             const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
             const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
             const statusFilter = document.getElementById('select-filter-dlt-status')?.value || '';
             const typeFilter = document.getElementById('select-filter-dlt-type')?.value || '';
 
-            reprocessBatch({
-                type: 'ALL',
+            const params = new URLSearchParams({
+                page: 0,
+                size: 1000000,
                 microservice: msFilter,
+                microserviceMode: dltFilterMsMode,
                 topic: topicFilter,
+                topicMode: dltFilterTopicMode,
                 status: statusFilter,
+                statusMode: dltFilterStatusMode,
                 errorType: typeFilter,
-                search: searchQuery
-            }, e.currentTarget);
+                errorTypeMode: dltFilterTypeMode,
+                search: searchQuery,
+                loadFilters: false,
+                loadDistinct: false
+            });
+
+            const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+            if (!response.ok) throw new Error('API list query error');
+            const json = await response.json();
+            const allItems = json.data?.items || [];
+
+            // Filtrar solo los no exitosos
+            const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+            if (nonSuccessfulItems.length === 0) {
+                showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+                toggleButtonLoading(btn, false);
+                return;
+            }
+
+            // Agrupar con y sin cabecera
+            const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+            const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+            const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+            let confirmed = null;
+
+            if (uniqueTopics.length === 1) {
+                // Caso Tópico Único: Todos pertenecen al mismo tópico
+                const topicName = uniqueTopics[0];
+                const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+                confirmed = await showConfirmModal(
+                    'Reprocesar Tópico Único',
+                    `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                    'warning',
+                    null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                    { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+                );
+            } else {
+                // Caso Múltiples Tópicos
+                confirmed = await showConfirmModal(
+                    'Reprocesar Múltiples Tópicos',
+                    `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán a sus respectivos tópicos de origen usando sus cabeceras correspondientes de manera interna.`,
+                    'warning',
+                    null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                    { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+                );
+            }
+
+            if (confirmed) {
+                // Proceder a enviar los mensajes con cabecera usando el lote tipo 'IDS'
+                const targetIds = itemsWithHeader.map(item => item.dltId);
+                reprocessBatch({
+                    type: 'IDS',
+                    ids: targetIds,
+                    targetTopicType: confirmed.targetTopicType || null,
+                    customHeaderType: confirmed.customHeaderType || null
+                }, btn);
+            } else {
+                toggleButtonLoading(btn, false);
+            }
+
+        } catch (error) {
+            console.error('Error al analizar lote de errores DLT:', error);
+            showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+            toggleButtonLoading(btn, false);
         }
     });
+
+    // Dynamic actions listener for status dropdown selector
+    const selectActions = document.getElementById('select-status-actions');
+    if (selectActions) {
+        selectActions.addEventListener('change', (e) => {
+            const action = e.target.value;
+            if (!action) return;
+            
+            // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
+            selectActions.value = '';
+
+            if (action === 'connect') {
+                handleManualReconnection();
+            } else if (action === 'pause') {
+                pauseSSE();
+            } else if (action === 'resume') {
+                resumeSSE();
+            } else if (action === 'terminate') {
+                terminateSSE();
+            } else if (action === 'disconnect') {
+                disconnectSSE("Monitoreo desconectado manualmente por el usuario.");
+            }
+        });
+    }
 }
 
 // Setup auto-refresh fallback (used only if local protocol)
@@ -775,7 +1183,8 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    throttledFetchDltList(true, false, true);
+                    logAction("Evento DLT recibido - Actualizando consola DLT...");
+                    fetchDltList(true, false, false);
                 } else {
                     dltDataStale = true;
                 }
@@ -805,7 +1214,8 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    throttledFetchDltList(true, false, true);
+                    logAction("Evento de reproceso recibido - Actualizando consola DLT...");
+                    fetchDltList(true, false, false);
                 } else {
                     dltDataStale = true;
                 }
@@ -1038,6 +1448,26 @@ function terminateSSE() {
     disconnectSSE();
 }
 
+// Update option list for status dropdown actions without re-rendering if options are already correct
+function updateStatusActionsOptions(actionSet) {
+    if (currentActionsState === actionSet) {
+        return; // Don't modify the select element if the state hasn't changed
+    }
+    currentActionsState = actionSet;
+    const selectActions = document.getElementById('select-status-actions');
+    if (!selectActions) return;
+
+    let html = '<option value="" disabled selected>Acciones</option>';
+    if (actionSet === 'running') {
+        html += '<option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option>';
+    } else if (actionSet === 'paused') {
+        html += '<option value="resume">Reanudar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option>';
+    } else if (actionSet === 'stopped') {
+        html += '<option value="connect">Conectar</option>';
+    }
+    selectActions.innerHTML = html;
+}
+
 // Dynamic activity status bar management
 function updateActivityStatus(state) {
     const indicator = document.querySelector('.pulse-indicator');
@@ -1051,9 +1481,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `PROCESANDO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'PROCESANDO';
             statusText.style.color = 'var(--warning)';
         }
+        updateStatusActionsOptions('running');
     } else if (state === 'paused') {
         if (indicator) {
             indicator.style.backgroundColor = 'var(--warning)';
@@ -1061,9 +1492,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow-warning 1s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `PAUSADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="resume">Reanudar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'PAUSADO';
             statusText.style.color = 'var(--warning)';
         }
+        updateStatusActionsOptions('paused');
         updateTrafficBadgeStatus('disconnected');
     } else if (state === 'finished') {
         if (indicator) {
@@ -1072,9 +1504,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `COMPLETADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
+            statusText.textContent = 'COMPLETADO';
             statusText.style.color = 'var(--primary)';
         }
+        updateStatusActionsOptions('stopped');
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
@@ -1086,9 +1519,10 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'none';
         }
         if (statusText) {
-            statusText.innerHTML = `DESCONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="connect">Conectar</option></select>`;
+            statusText.textContent = 'DESCONECTADO';
             statusText.style.color = 'var(--text-muted)';
         }
+        updateStatusActionsOptions('stopped');
         if (selectRefresh) {
             selectRefresh.disabled = false;
         }
@@ -1100,39 +1534,14 @@ function updateActivityStatus(state) {
             indicator.style.animation = 'pulse-glow 2s infinite';
         }
         if (statusText) {
-            statusText.innerHTML = `CONECTADO <select id="select-status-actions" class="select-status-actions"><option value="" disabled selected>Acciones</option><option value="pause">Pausar</option><option value="terminate">Terminar</option><option value="disconnect">Desconectar</option></select>`;
+            statusText.textContent = 'CONECTADO';
             statusText.style.color = 'var(--success)';
         }
+        updateStatusActionsOptions('running');
         if (selectRefresh && window.location.protocol !== 'file:') {
             selectRefresh.disabled = true;
         }
     }
-
-    // Attach dynamic actions listener for dropdown selector
-    setTimeout(() => {
-        const selectActions = document.getElementById('select-status-actions');
-        if (selectActions) {
-            selectActions.addEventListener('change', (e) => {
-                const action = e.target.value;
-                if (!action) return;
-                
-                // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
-                selectActions.value = '';
-
-                if (action === 'connect') {
-                    handleManualReconnection();
-                } else if (action === 'pause') {
-                    pauseSSE();
-                } else if (action === 'resume') {
-                    resumeSSE();
-                } else if (action === 'terminate') {
-                    terminateSSE();
-                } else if (action === 'disconnect') {
-                    disconnectSSE("Monitoreo desconectado manualmente por el usuario.");
-                }
-            });
-        }
-    }, 10);
 }
 
 // Log actions to the terminal widget
@@ -1287,9 +1696,13 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
             page: isRealtimeUpdate ? 0 : dltCurrentPage - 1,
             size: isRealtimeUpdate ? 0 : dltPageSize,
             microservice: msFilter,
+            microserviceMode: dltFilterMsMode,
             topic: topicFilter,
+            topicMode: dltFilterTopicMode,
             status: statusFilter,
+            statusMode: dltFilterStatusMode,
             errorType: typeFilter,
+            errorTypeMode: dltFilterTypeMode,
             search: searchQuery,
             loadFilters: loadFilters,
             loadDistinct: loadDistinct
@@ -1538,6 +1951,11 @@ function resetSseInactivityTimer() {
 function triggerSseInactivityPrompt() {
     if (!sseSource) return;
     if (inactivityPromptShownThisLaunch) return;
+    if (typeof currentModalCleanup === 'function') {
+        inactivityPromptShownThisLaunch = false;
+        resetSseInactivityTimer();
+        return;
+    }
 
     inactivityPromptShownThisLaunch = true;
     logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
@@ -1667,12 +2085,13 @@ function triggerSseInactivityPrompt() {
 // Helper to sort microservices by status priority (Alert > Processing > Healthy) and name
 function sortMicroservices(microservices) {
     if (!microservices) return [];
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     return [...microservices].sort((a, b) => {
         const aRemaining = a.msgDLQRemaining || 0;
         const bRemaining = b.msgDLQRemaining || 0;
         
-        const aProcessing = a.msgPending > 0 || !!a.reprocessing;
-        const bProcessing = b.msgPending > 0 || !!b.reprocessing;
+        const aProcessing = (isActiveRun && a.msgPending > 0) || !!a.reprocessing;
+        const bProcessing = (isActiveRun && b.msgPending > 0) || !!b.reprocessing;
 
         let aWeight = 2; // Healthy
         if (aRemaining > 0) aWeight = 0; // Alert DLT
@@ -1713,6 +2132,7 @@ function renderMicroserviceHealthChecklist() {
     }
 
     const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     sortedMs.forEach(ms => {
         const remaining = ms.msgDLQRemaining || 0;
         
@@ -1720,7 +2140,7 @@ function renderMicroserviceHealthChecklist() {
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
         
-        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
+        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
 
         if (isProcessing) {
             dotClass = 'health-dot-warning';
@@ -1765,6 +2185,7 @@ function renderMicroservicesView() {
     }
 
     const sortedMs = sortMicroservices(globalMetricsData.microservices);
+    const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     sortedMs.forEach(ms => {
         const card = document.createElement('div');
         card.className = 'ms-card';
@@ -1773,7 +2194,7 @@ function renderMicroservicesView() {
         const dltCount = ms.msgDLQRemaining;
         const isHealthy = dltCount === 0;
 
-        const isProcessing = ms.msgPending > 0 || !!ms.reprocessing;
+        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
@@ -2286,7 +2707,7 @@ function renderDltTable(totalItems = 0, totalPages = 0) {
                     <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                         <i data-lucide="info" style="width: 14px; height: 14px;"></i>
                     </button>
-                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                    <button class="btn btn-primary btn-sm" onclick="triggerReprocessSingle(${dlt.dltId}, '${dlt.topic}', '${dlt.originalTypeHeaderId || ''}', this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
                         <i data-lucide="play" style="width: 12px; height: 12px;"></i> Reprocesar
                     </button>
                 </div>
@@ -2545,11 +2966,12 @@ window.filterDltByTopic = function(topicName, msName = '') {
 };
 
 // Individual reprocess call
-window.triggerReprocessSingle = async function(dltId, btn) {
+window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHeaderId, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Registro',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
-        'warning'
+        'warning',
+        null, null, false, 'Escriba aquí...', '', null, true, topicName, originalTypeHeaderId
     );
     if (!confirmed) return;
 
@@ -2558,7 +2980,16 @@ window.triggerReprocessSingle = async function(dltId, btn) {
     logAction(`Enviando reprocesar DLT individual #${dltId}...`);
     
     const startTime = Date.now();
-    fetch(`${API_BASE}/dlt/reprocess/${dltId}`, { method: 'POST' })
+    const params = [];
+    if (confirmed.targetTopicType) {
+        params.push(`targetTopicType=${encodeURIComponent(confirmed.targetTopicType)}`);
+    }
+    if (confirmed.customHeaderType) {
+        params.push(`customHeaderType=${encodeURIComponent(confirmed.customHeaderType)}`);
+    }
+    const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+    const url = `${API_BASE}/dlt/reprocess/${dltId}${queryString}`;
+    fetch(url, { method: 'POST' })
         .then(res => res.json())
         .then(response => {
             const elapsed = Date.now() - startTime;
@@ -2600,26 +3031,151 @@ window.triggerReprocessSingle = async function(dltId, btn) {
 };
 
 window.triggerReprocessMS = async function(msName, btn) {
-    const confirmed = await showConfirmModal(
-        'Reprocesar Microservicio',
-        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el microservicio <strong>${msName}</strong>?`,
-        'warning'
-    );
-    if (confirmed) {
-        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Microservicio ${msName}...`, 'info');
-        reprocessBatch({ type: 'MICROSERVICE', name: msName }, btn);
+    toggleButtonLoading(btn, true, 'Analizando...');
+    try {
+        const params = new URLSearchParams({
+            page: 0,
+            size: 1000000,
+            microservice: msName,
+            microserviceMode: 'INCLUDE',
+            loadFilters: false,
+            loadDistinct: false
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+        if (!response.ok) throw new Error('API list query error');
+        const json = await response.json();
+        const allItems = json.data?.items || [];
+
+        // Filtrar solo los no exitosos
+        const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+        if (nonSuccessfulItems.length === 0) {
+            showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+            toggleButtonLoading(btn, false);
+            return;
+        }
+
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            // Caso Tópico Único: Todos pertenecen al mismo tópico
+            const topicName = uniqueTopics[0];
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Microservicio',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos del microservicio <strong>${msName}</strong> para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Caso Múltiples Tópicos
+            confirmed = await showConfirmModal(
+                'Reprocesar Microservicio',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos del microservicio <strong>${msName}</strong> de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán a sus respectivos tópicos de origen usando sus cabeceras correspondientes de manera interna.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
+
+        if (confirmed) {
+            const targetIds = itemsWithHeader.map(item => item.dltId);
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, btn);
+        } else {
+            toggleButtonLoading(btn, false);
+        }
+
+    } catch (error) {
+        console.error('Error al analizar lote de errores DLT:', error);
+        showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+        toggleButtonLoading(btn, false);
     }
 };
 
 window.triggerReprocessTopic = async function(topicName, btn) {
-    const confirmed = await showConfirmModal(
-        'Reprocesar Topic',
-        `¿Estás seguro de que deseas reprogramar el reprocesamiento de todos los errores DLT pendientes para el topic <strong>${topicName}</strong>?`,
-        'warning'
-    );
-    if (confirmed) {
-        showToast('Reproceso en Lote', `Enviando reprocesar DLTs para el Topic ${topicName}...`, 'info');
-        reprocessBatch({ type: 'TOPIC', name: topicName }, btn);
+    toggleButtonLoading(btn, true, 'Analizando...');
+    try {
+        const params = new URLSearchParams({
+            page: 0,
+            size: 1000000,
+            topic: topicName,
+            topicMode: 'INCLUDE',
+            loadFilters: false,
+            loadDistinct: false
+        });
+
+        const response = await fetch(`${API_BASE}/dlt/list?${params.toString()}`);
+        if (!response.ok) throw new Error('API list query error');
+        const json = await response.json();
+        const allItems = json.data?.items || [];
+
+        // Filtrar solo los no exitosos
+        const nonSuccessfulItems = allItems.filter(item => !item.reprocessedSuccessfully);
+
+        if (nonSuccessfulItems.length === 0) {
+            showToast('Información', 'No hay errores DLT no exitosos para reprocesar.', 'info');
+            toggleButtonLoading(btn, false);
+            return;
+        }
+
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = nonSuccessfulItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = nonSuccessfulItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(nonSuccessfulItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            // Caso Tópico Único
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Topic',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el topic <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Por consistencia
+            confirmed = await showConfirmModal(
+                'Reprocesar Topic',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los errores DLT no exitosos para el topic <strong>${topicName}</strong>?<br/>Los mensajes se enviarán usando sus cabeceras correspondientes.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
+
+        if (confirmed) {
+            const targetIds = itemsWithHeader.map(item => item.dltId);
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, btn);
+        } else {
+            toggleButtonLoading(btn, false);
+        }
+
+    } catch (error) {
+        console.error('Error al analizar lote de errores DLT:', error);
+        showToast('Error', 'No se pudieron recuperar o analizar los errores DLT.', 'error');
+        toggleButtonLoading(btn, false);
     }
 };
 

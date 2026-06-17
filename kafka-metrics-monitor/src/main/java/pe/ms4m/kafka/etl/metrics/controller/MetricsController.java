@@ -195,9 +195,12 @@ public class MetricsController {
             @ApiResponse(responseCode = "404", description = "DLT not found")
     })
     @PostMapping("/dlt/reprocess/{id}")
-    public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(@PathVariable Long id) throws JsonProcessingException, ClassNotFoundException {
+    public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(
+            @PathVariable Long id,
+            @RequestParam(name = "targetTopicType", required = false) String targetTopicType,
+            @RequestParam(name = "customHeaderType", required = false) String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
 
-        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id);
+        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType, customHeaderType);
 
         if (response.isSuccess()) {
             log.warn("DLT ERROR REPROCESSED via API - id: {}", id);
@@ -276,17 +279,31 @@ public class MetricsController {
     @GetMapping("/dlt/list")
     public ResponseEntity<ApiDtoResponse<DltPageResponseDTO>> getDltErrors(
             @RequestParam(required = false) String topic,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String topicMode,
             @RequestParam(required = false) String microservice,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String microserviceMode,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String statusMode,
             @RequestParam(required = false) String errorType,
+            @RequestParam(required = false, defaultValue = "INCLUDE") String errorTypeMode,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "25") int size,
             @RequestParam(defaultValue = "false") boolean loadFilters,
             @RequestParam(defaultValue = "false") boolean loadDistinct) {
         DltPageResponseDTO pageResponse = metricsQueryService.getDltErrorsPaginated(
-                topic, microservice, status, errorType, search, page, size, loadFilters, loadDistinct);
+                topic, topicMode, microservice, microserviceMode, status, statusMode, errorType, errorTypeMode,
+                search, page, size, loadFilters, loadDistinct);
         return ResponseEntity.ok(ApiDtoResponse.success(pageResponse));
+    }
+
+    @Operation(summary = "Check if header type exists",
+            description = "Checks if the header type exists in the metrics table")
+    @GetMapping("/dlt/check-header")
+    public ResponseEntity<ApiDtoResponse<Boolean>> checkHeaderExists(
+            @RequestParam("headerType") String headerType) {
+        boolean exists = metricsQueryService.checkHeaderExists(headerType);
+        return ResponseEntity.ok(ApiDtoResponse.success(exists));
     }
 
     @ExceptionHandler({

@@ -18,14 +18,24 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     @Query("SELECT DISTINCT d.microserviceName FROM DltErrorEntity d WHERE d.microserviceName IS NOT NULL ORDER BY d.microserviceName")
     List<String> findDistinctMicroservices();
 
-    @Query("SELECT DISTINCT d.topicName FROM DltErrorEntity d WHERE (:microservice IS NULL OR :microservice = '' OR d.microserviceName = :microservice) AND d.topicName IS NOT NULL ORDER BY d.topicName")
-    List<String> findDistinctTopics(@Param("microservice") String microservice);
+    @Query("SELECT DISTINCT d.topicName FROM DltErrorEntity d WHERE " +
+           "(:microservice IS NULL OR :microservice = '' OR " +
+           "(:microserviceMode = 'EXCLUDE' AND d.microserviceName != :microservice) OR " +
+           "(:microserviceMode != 'EXCLUDE' AND d.microserviceName = :microservice)) AND " +
+           "d.topicName IS NOT NULL ORDER BY d.topicName")
+    List<String> findDistinctTopics(@Param("microservice") String microservice, @Param("microserviceMode") String microserviceMode);
 
     @Query("SELECT DISTINCT d.errorType FROM DltErrorEntity d WHERE " +
-           "(:microservice IS NULL OR :microservice = '' OR d.microserviceName = :microservice) AND " +
-           "(:topic IS NULL OR :topic = '' OR d.topicName = :topic) AND " +
+           "(:microservice IS NULL OR :microservice = '' OR " +
+           "(:microserviceMode = 'EXCLUDE' AND d.microserviceName != :microservice) OR " +
+           "(:microserviceMode != 'EXCLUDE' AND d.microserviceName = :microservice)) AND " +
+           "(:topic IS NULL OR :topic = '' OR " +
+           "(:topicMode = 'EXCLUDE' AND d.topicName != :topic) OR " +
+           "(:topicMode != 'EXCLUDE' AND d.topicName = :topic)) AND " +
            "d.errorType IS NOT NULL ORDER BY d.errorType")
-    List<String> findDistinctErrorTypes(@Param("microservice") String microservice, @Param("topic") String topic);
+    List<String> findDistinctErrorTypes(
+            @Param("microservice") String microservice, @Param("microserviceMode") String microserviceMode,
+            @Param("topic") String topic, @Param("topicMode") String topicMode);
 
     List<DltErrorEntity> findByTopicNameAndReprocessedSuccessfullyFalseOrderByOccurredAtDesc(String topicName);
 
@@ -71,5 +81,6 @@ public interface DltErrorsRepository extends JpaRepository<DltErrorEntity, Long>
     List<DltErrorEntity> findByMicroserviceNameOrderByOccurredAtDesc(String microserviceName);
     List<DltErrorEntity> findAllByOrderByOccurredAtDesc();
 
-    boolean existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(String microserviceName, String lastReprocessResult);
+    boolean existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalseAndLastReprocessedAtAfter(
+            String microserviceName, String lastReprocessResult, java.time.LocalDateTime lastReprocessedAt);
 }

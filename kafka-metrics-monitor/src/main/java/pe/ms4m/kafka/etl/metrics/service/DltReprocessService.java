@@ -16,6 +16,7 @@ import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessRequestType;
 import pe.ms4m.kafka.etl.metrics.dto.reprocess.ReprocessResult;
 import pe.ms4m.kafka.etl.metrics.entity.DltErrorEntity;
 import pe.ms4m.kafka.etl.metrics.repository.DltErrorsRepository;
+import pe.ms4m.kafka.etl.metrics.repository.MicroserviceTopicMetricsRepository;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -32,8 +33,28 @@ public class DltReprocessService {
 
     private final DltErrorsRepository dltErrorsRepository;
     private final SseService sseService;
+    private final MicroserviceTopicMetricsRepository metricsRepository;
+
+    public static String resolveTopicName(String originalTopic, String targetTopicType) {
+        if (originalTopic == null) {
+            return null;
+        }
+        if (targetTopicType == null || targetTopicType.trim().isEmpty()) {
+            return originalTopic;
+        }
+        String target = targetTopicType.trim().toLowerCase();
+        return originalTopic.replaceAll("(?i)\\b(read|create|update|delete)\\b", target);
+    }
 
     public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId) throws JsonProcessingException, ClassNotFoundException {
+        return reprocess(errorDLTId, null, null);
+    }
+
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
+        return reprocess(errorDLTId, targetTopicType, null);
+    }
+
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType, String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
 
         try {
             // Get entity error
@@ -60,14 +81,29 @@ public class DltReprocessService {
                 return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
             }
 
-            if (errorDltEntity.getOriginalTypeHeaderId() == null) {
+            if (customHeaderType != null && !customHeaderType.trim().isEmpty()) {
+                errorDltEntity.setOriginalTypeHeaderId(customHeaderType.trim());
+                dltErrorsRepository.save(errorDltEntity);
+                log.info("Overrode originalTypeHeaderId with customHeaderType: {} for DLT ID: {}", customHeaderType, errorDLTId);
+            } else if (errorDltEntity.getOriginalTypeHeaderId() == null || errorDltEntity.getOriginalTypeHeaderId().trim().isEmpty()) {
+                String fallbackHeader = metricsRepository.findOriginalHeaderTypeByTopicName(errorDltEntity.getTopicName());
+                if (fallbackHeader != null && !fallbackHeader.trim().isEmpty()) {
+                    errorDltEntity.setOriginalTypeHeaderId(fallbackHeader);
+                    dltErrorsRepository.save(errorDltEntity);
+                    log.info("Successfully recovered originalTypeHeaderId: {} for DLT ID: {} from fallback topic lookup", fallbackHeader, errorDLTId);
+                }
+            }
+
+            if (errorDltEntity.getOriginalTypeHeaderId() == null || errorDltEntity.getOriginalTypeHeaderId().trim().isEmpty()) {
                 String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
                 log.error(errorMsg);
                 return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
             }
 
+            String targetTopicName = resolveTopicName(errorDltEntity.getTopicName(), targetTopicType);
+
             // Build record
-            ProducerRecord<String, byte[]> record = getStringProducerRecord(errorDltEntity);
+            ProducerRecord<String, byte[]> record = getStringProducerRecord(errorDltEntity, targetTopicName);
 
             // Increment reprocess count
             dltErrorsRepository.incrementReprocessCount(errorDltEntity.getId());
@@ -84,7 +120,7 @@ public class DltReprocessService {
             // Build response
             ReprocessResult result = ReprocessResult.builder()
                     .dltId(errorDltEntity.getId())
-                    .topic(errorDltEntity.getTopicName())
+                    .topic(targetTopicName)
                     .controlSenseId(errorDltEntity.getControlSenseId())
                     .originalTypeHeaderId(errorDltEntity.getOriginalTypeHeaderId())
                     .build();
@@ -98,17 +134,17 @@ public class DltReprocessService {
         }
     }
 
-    private static ProducerRecord<String, byte[]> getStringProducerRecord(DltErrorEntity errorDltEntity) {
+    private static ProducerRecord<String, byte[]> getStringProducerRecord(DltErrorEntity errorDltEntity, String resolvedTopicName) {
         byte[] valueBytes = errorDltEntity.getOriginalValue().getBytes(StandardCharsets.UTF_8);
 
         // Send reprocessed message
         ProducerRecord<String, byte[]> record = new ProducerRecord<>(
-                errorDltEntity.getTopicName(),  // tópic original
+                resolvedTopicName,  // tópic resuelto
                 errorDltEntity.getControlSenseId(),  // id original
                 valueBytes  // original value
         );
 
-        log.info("Reprocessing DLT header type: {}", errorDltEntity.getOriginalTypeHeaderId());
+        log.info("Reprocessing DLT header type: {} to topic: {}", errorDltEntity.getOriginalTypeHeaderId(), resolvedTopicName);
 
         // Add headers
         record.headers().add("__TypeId__", errorDltEntity.getOriginalTypeHeaderId().getBytes());
@@ -139,7 +175,7 @@ public class DltReprocessService {
             return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
         }
 
-        if (errorDltEntity.getOriginalTypeHeaderId() == null) {
+        if (errorDltEntity.getOriginalTypeHeaderId() == null || errorDltEntity.getOriginalTypeHeaderId().trim().isEmpty()) {
             String errorMsg = String.format("Error DLT has no type header to reprocess. id: %s", errorDLTId);
             log.error(errorMsg);
             return ApiDtoResponse.error(errorMsg, "INVALID_DATA");
@@ -204,16 +240,24 @@ public class DltReprocessService {
                     .build(), "No pending messages found for the specified criteria");
         }
 
-        return reprocessBatch(ids);
+        return reprocessBatch(ids, request.getTargetTopicType(), request.getCustomHeaderType());
     }
 
     public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
+        return reprocessBatch(ids, null, null);
+    }
+
+    public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
+        return reprocessBatch(ids, targetTopicType, null);
+    }
+
+    public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType, String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
 
         List<ReprocessResult> successes = new ArrayList<>();
         List<ReprocessError> errors = new ArrayList<>();
 
         for (Long id : ids) {
-            ApiDtoResponse<ReprocessResult> response = reprocess(id);
+            ApiDtoResponse<ReprocessResult> response = reprocess(id, targetTopicType, customHeaderType);
 
             if (response.isSuccess()) {
                 successes.add(response.getData());

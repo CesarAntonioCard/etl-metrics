@@ -39,7 +39,23 @@ public class MetricsQueryService {
      * Global metrics view: summary of all microservices
      */
     public GlobalMetricsDTO getGlobalMetrics() {
+        // Get active run topic filter
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        final String finalTopicFilter = topicFilter;
+
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.findAll();
+        if ("READ".equalsIgnoreCase(finalTopicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
 
         // Group by microservice
         Map<String, List<MicroserviceTopicMetricsEntity>> byMicroservice = allMetrics.stream()
@@ -61,17 +77,6 @@ public class MetricsQueryService {
                 .filter(m -> m.getDltCount() > 0)
                 .count();
 
-        // Get active run topic filter
-        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
-        String topicFilter = "TODOS";
-        if (!activeRuns.isEmpty()) {
-            topicFilter = activeRuns.get(0).getTopicFilter();
-            if (topicFilter == null) {
-                topicFilter = "TODOS";
-            }
-        }
-        final String finalTopicFilter = topicFilter;
-
         // Microservice summary
         List<MicroserviceSummaryDTO> microservices = new ArrayList<>();
         for (Map.Entry<String, List<MicroserviceTopicMetricsEntity>> entry : byMicroservice.entrySet()) {
@@ -86,7 +91,9 @@ public class MetricsQueryService {
             long msTopics = entry.getValue().size();
             long msTopicsDlt = entry.getValue().stream().filter(e -> e.getDltCount() > 0).count();
 
-            boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalse(msName, "IN_PROGRESS");
+            java.time.LocalDateTime threshold = java.time.LocalDateTime.now().minusMinutes(2);
+            boolean msReprocessing = dltErrorsRepository.existsByMicroserviceNameAndLastReprocessResultAndReprocessedSuccessfullyFalseAndLastReprocessedAtAfter(
+                    msName, "IN_PROGRESS", threshold);
 
             // Calculate last message timestamp for microservice based on filter
             Long msLastMessageTimestamp = entry.getValue().stream()
@@ -151,7 +158,21 @@ public class MetricsQueryService {
      * Specific microservice detail
      */
     public MicroserviceDetailDTO getMicroserviceDetail(String microserviceName) {
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+
         List<MicroserviceTopicMetricsEntity> metrics = metricsRepository.findByMicroserviceName(microserviceName);
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            metrics = metrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
 
         if (metrics.isEmpty()) {
             return null;
@@ -228,6 +249,20 @@ public class MetricsQueryService {
      * Specific topic metrics (all msgs, no limit)
      */
     public TopicMetricsDTO getTopicMetrics(String topicName) {
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            if (topicName == null || !topicName.toLowerCase().contains("read")) {
+                return null;
+            }
+        }
+
         List<MicroserviceTopicMetricsEntity> metrics = metricsRepository.findByTopicName(topicName);
 
         if (metrics.isEmpty()) {
@@ -274,6 +309,21 @@ public class MetricsQueryService {
         ResponseTopicsDTO response = new ResponseTopicsDTO();
         List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.findAll();
+
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
+
         processGetTopics(allMetrics, listTopicsDetail, response);
         return response;
     }
@@ -285,6 +335,21 @@ public class MetricsQueryService {
         ResponseTopicsDTO response = new ResponseTopicsDTO();
         List<TopicMetricsDTO> listTopicsDetail = new ArrayList<>();
         List<MicroserviceTopicMetricsEntity> allMetrics = metricsRepository.finByDLTIsCero(onlyDLTContain);
+
+        List<LevelRunEntity> activeRuns = levelRunsRepository.findByStatus("PROCESANDO");
+        String topicFilter = "TODOS";
+        if (!activeRuns.isEmpty()) {
+            topicFilter = activeRuns.get(0).getTopicFilter();
+            if (topicFilter == null) {
+                topicFilter = "TODOS";
+            }
+        }
+        if ("READ".equalsIgnoreCase(topicFilter)) {
+            allMetrics = allMetrics.stream()
+                    .filter(m -> m.getTopicName() != null && m.getTopicName().toLowerCase().contains("read"))
+                    .collect(Collectors.toList());
+        }
+
         processGetTopics(allMetrics, listTopicsDetail, response);
         return response;
     }
@@ -392,6 +457,7 @@ public class MetricsQueryService {
                         .originalValue(error.getOriginalValue())
                         .errorType(error.getErrorType())
                         .errorMessage(error.getErrorMessage())
+                        .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                         .build())
                 .collect(Collectors.toList());
 
@@ -443,13 +509,21 @@ public class MetricsQueryService {
                         .lastReprocessedAt(error.getLastReprocessedAt())
                         .originalValue(error.getOriginalValue())
                         .errorType(error.getErrorType())
-        .errorMessage(error.getErrorMessage())
+                        .errorMessage(error.getErrorMessage())
+                        .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                         .build())
                 .collect(Collectors.toList());
     }
 
-    public DltPageResponseDTO getDltErrorsPaginated(String topic, String microservice, String status, String errorType, String search, int page, int size, boolean loadFilters, boolean loadDistinct) {
-        Specification<DltErrorEntity> spec = buildDltSpecification(topic, microservice, status, errorType, search);
+    public DltPageResponseDTO getDltErrorsPaginated(
+            String topic, String topicMode,
+            String microservice, String microserviceMode,
+            String status, String statusMode,
+            String errorType, String errorTypeMode,
+            String search, int page, int size,
+            boolean loadFilters, boolean loadDistinct) {
+        Specification<DltErrorEntity> spec = buildDltSpecification(
+                topic, topicMode, microservice, microserviceMode, status, statusMode, errorType, errorTypeMode, search);
         
         List<DltStatusDTO> items = new ArrayList<>();
         long totalItems = 0;
@@ -473,6 +547,7 @@ public class MetricsQueryService {
                             .originalValue(error.getOriginalValue())
                             .errorType(error.getErrorType())
                             .errorMessage(error.getErrorMessage())
+                            .originalTypeHeaderId(error.getOriginalTypeHeaderId())
                             .build())
                     .collect(Collectors.toList());
             totalItems = errorPage.getTotalElements();
@@ -490,7 +565,8 @@ public class MetricsQueryService {
         List<String> distinctErrorTypes = null;
 
         if (loadFilters) {
-            Specification<DltErrorEntity> statsSpec = buildDltSpecification(topic, microservice, null, errorType, search);
+            Specification<DltErrorEntity> statsSpec = buildDltSpecification(
+                    topic, topicMode, microservice, microserviceMode, null, null, errorType, errorTypeMode, search);
 
             // Optimize count queries into a single conditional aggregation query
             jakarta.persistence.criteria.CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -541,8 +617,8 @@ public class MetricsQueryService {
 
             if (loadDistinct) {
                 distinctMicroservices = dltErrorsRepository.findDistinctMicroservices();
-                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice);
-                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, topic);
+                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice, microserviceMode);
+                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, microserviceMode, topic, topicMode);
             }
         }
 
@@ -561,46 +637,79 @@ public class MetricsQueryService {
                 .build();
     }
 
-    private Specification<DltErrorEntity> buildDltSpecification(String topic, String microservice, String status, String errorType, String search) {
+    private Specification<DltErrorEntity> buildDltSpecification(
+            String topic, String topicMode,
+            String microservice, String microserviceMode,
+            String status, String statusMode,
+            String errorType, String errorTypeMode,
+            String search) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
             if (topic != null && !topic.isEmpty()) {
-                predicates.add(cb.equal(root.get("topicName"), topic));
+                if ("EXCLUDE".equalsIgnoreCase(topicMode)) {
+                    predicates.add(cb.notEqual(root.get("topicName"), topic));
+                } else {
+                    predicates.add(cb.equal(root.get("topicName"), topic));
+                }
             }
             if (microservice != null && !microservice.isEmpty()) {
-                predicates.add(cb.equal(root.get("microserviceName"), microservice));
+                if ("EXCLUDE".equalsIgnoreCase(microserviceMode)) {
+                    predicates.add(cb.notEqual(root.get("microserviceName"), microservice));
+                } else {
+                    predicates.add(cb.equal(root.get("microserviceName"), microservice));
+                }
             }
             if (errorType != null && !errorType.isEmpty()) {
+                Predicate basePredicate;
                 if (errorType.contains(".")) {
-                    predicates.add(cb.equal(root.get("errorType"), errorType));
+                    basePredicate = cb.equal(root.get("errorType"), errorType);
                 } else {
-                    predicates.add(cb.or(
+                    basePredicate = cb.or(
                             cb.equal(root.get("errorType"), errorType),
                             cb.like(root.get("errorType"), "%." + errorType)
-                    ));
+                    );
+                }
+                if ("EXCLUDE".equalsIgnoreCase(errorTypeMode)) {
+                    predicates.add(cb.not(basePredicate));
+                } else {
+                    predicates.add(basePredicate);
                 }
             }
 
             if (status != null && !status.isEmpty()) {
+                Predicate statusPredicate = null;
                 switch (status.toUpperCase()) {
                     case "SUCCESS":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), true));
+                        statusPredicate = cb.equal(root.get("reprocessedSuccessfully"), true);
                         break;
                     case "IN_PROGRESS":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS"));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS")
+                        );
                         break;
                     case "FAILED":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
-                        predicates.add(cb.greaterThan(root.get("reprocessCount"), 0));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                            cb.greaterThan(root.get("reprocessCount"), 0)
+                        );
                         break;
                     case "PENDING":
-                        predicates.add(cb.equal(root.get("reprocessedSuccessfully"), false));
-                        predicates.add(cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"));
-                        predicates.add(cb.equal(root.get("reprocessCount"), 0));
+                        statusPredicate = cb.and(
+                            cb.equal(root.get("reprocessedSuccessfully"), false),
+                            cb.notEqual(cb.coalesce(root.get("lastReprocessResult"), ""), "IN_PROGRESS"),
+                            cb.equal(root.get("reprocessCount"), 0)
+                        );
                         break;
+                }
+                if (statusPredicate != null) {
+                    if ("EXCLUDE".equalsIgnoreCase(statusMode)) {
+                        predicates.add(cb.not(statusPredicate));
+                    } else {
+                        predicates.add(statusPredicate);
+                    }
                 }
             }
 
@@ -627,5 +736,12 @@ public class MetricsQueryService {
 
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+     }
+
+    public boolean checkHeaderExists(String headerType) {
+        if (headerType == null || headerType.trim().isEmpty()) {
+            return false;
+        }
+        return metricsRepository.existsByOriginalTypeHeaderId(headerType.trim());
     }
 }

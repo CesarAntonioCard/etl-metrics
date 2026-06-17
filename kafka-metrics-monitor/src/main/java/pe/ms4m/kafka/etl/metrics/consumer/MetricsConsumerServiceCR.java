@@ -167,6 +167,7 @@ public class MetricsConsumerServiceCR {
 
             List<Long> dltIdsToSuccess = new ArrayList<>();
             Set<String> reprocessCountTopics = new HashSet<>();
+            Set<String> dltSuccessMicroservices = new HashSet<>();
 
             for (ConsumerRecord<String, String> record : records) {
                 try {
@@ -206,6 +207,7 @@ public class MetricsConsumerServiceCR {
                         Long dltId = Long.valueOf(new String(dltIdHeader.value()));
                         dltIdsToSuccess.add(dltId);
                         reprocessCountTopics.add(topic);
+                        dltSuccessMicroservices.add(microservice);
                     }
 
                 } catch (Exception e) {
@@ -236,6 +238,9 @@ public class MetricsConsumerServiceCR {
                     dltErrorsRepository.updateReprocessStatusBatch(dltIdsToSuccess, "SUCCESS", true);
                 } catch (Exception e) {
                     log.error("Error updating reprocess status batch in DB: {}", e.getMessage(), e);
+                }
+                for (String ms : dltSuccessMicroservices) {
+                    sseService.broadcast("dlt", ms);
                 }
             }
 
@@ -302,8 +307,6 @@ public class MetricsConsumerServiceCR {
                     JsonNode originalValueNode = node.get("originalValue");
                     String originalValue = originalValueNode != null ? mapper.writeValueAsString(originalValueNode) : null;
 
-                    String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
-
                     Long originalDltId = null;
                     Integer reprocessCount = 0;
                     Header dltIdHeader = record.headers().lastHeader("dlt-id");
@@ -311,7 +314,12 @@ public class MetricsConsumerServiceCR {
                         originalDltId = Long.valueOf(new String(dltIdHeader.value()));
                         log.warn("DLT event with dlt-id header: {} -> marking original as FAILED", originalDltId);
                         reprocessCount = dltErrorsRepository.findReprocessCountById(originalDltId).orElse(0);
-                    } else {
+                    }
+
+                    // Resolve the original header type ID
+                    String originalTypeHeaderId = metricsRepository.findOriginalHeaderTypeByTopicName(topic);
+
+                    if (dltIdHeader == null) {
                         String key = microservice + "|" + topic + "|" + (originalTypeHeaderId != null ? originalTypeHeaderId : "");
                         batchDltCounts.merge(key, 1L, Long::sum);
                         keyToMicroservice.put(key, microservice);
@@ -336,21 +344,46 @@ public class MetricsConsumerServiceCR {
                             errorMessage
                     );
 
-                    DltErrorEntity error = DltErrorEntity.builder()
-                            .id(originalDltId)
-                            .microserviceName(microservice)
-                            .topicName(topic)
-                            .errorType(errorType)
-                            .errorMessage(formattedMessage)
-                            .controlSenseId(valueRowC4MIdentifier)
-                            .originalTypeHeaderId(originalTypeHeaderId)
-                            .originalValue(originalValue)
-                            .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
-                            .reprocessCount(reprocessCount)
-                            .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
-                            .reprocessedSuccessfully(false)
-                            .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
-                            .build();
+                    DltErrorEntity error = null;
+                    if (originalDltId != null) {
+                        DltErrorEntity existing = dltErrorsRepository.findById(originalDltId).orElse(null);
+                        if (existing != null) {
+                            if (originalTypeHeaderId == null || originalTypeHeaderId.trim().isEmpty()) {
+                                originalTypeHeaderId = existing.getOriginalTypeHeaderId();
+                            }
+                            existing.setErrorType(errorType);
+                            existing.setErrorMessage(formattedMessage);
+                            existing.setLastReprocessedAt(LocalDateTime.now());
+                            existing.setReprocessedSuccessfully(false);
+                            existing.setLastReprocessResult("FAILED");
+                            existing.setTopicName(topic);
+                            existing.setReprocessCount(reprocessCount);
+                            existing.setOccurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()));
+                            existing.setOriginalTypeHeaderId(originalTypeHeaderId);
+                            if (originalValue != null && !originalValue.trim().isEmpty()) {
+                                existing.setOriginalValue(originalValue);
+                            }
+                            error = existing;
+                        }
+                    }
+
+                    if (error == null) {
+                        error = DltErrorEntity.builder()
+                                .id(originalDltId)
+                                .microserviceName(microservice)
+                                .topicName(topic)
+                                .errorType(errorType)
+                                .errorMessage(formattedMessage)
+                                .controlSenseId(valueRowC4MIdentifier)
+                                .originalTypeHeaderId(originalTypeHeaderId)
+                                .originalValue(originalValue)
+                                .occurredAt(LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneId.systemDefault()))
+                                .reprocessCount(reprocessCount)
+                                .lastReprocessedAt(originalDltId == null ? null : LocalDateTime.now())
+                                .reprocessedSuccessfully(false)
+                                .lastReprocessResult(originalDltId == null ? "PENDING" : "FAILED")
+                                .build();
+                    }
 
                     errorsToSave.add(error);
 
