@@ -2235,7 +2235,9 @@ function renderMicroserviceHealthChecklist() {
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
         
-        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
+        const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
 
         if (isProcessing) {
             dotClass = 'health-dot-warning';
@@ -2289,7 +2291,9 @@ function renderMicroservicesView() {
         const dltCount = ms.msgDLQRemaining;
         const isHealthy = dltCount === 0;
 
-        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
+        const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
