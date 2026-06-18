@@ -88,6 +88,8 @@ let globalMetricsData = null;
 let topicsData = [];
 let dltData = [];
 let dltDataStale = true;
+let dltTotalItems = 0;
+let dltTotalPages = 0;
 let refreshIntervalId = null;
 let sseSource = null;
 let dltCurrentPage = 1;
@@ -1183,8 +1185,14 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    logAction("Evento DLT recibido - Actualizando consola DLT...");
-                    fetchDltList(true, false, false);
+                    const hasInProgress = dltData && dltData.some(dlt => dlt.lastReprocessResult === 'IN_PROGRESS');
+                    if (hasInProgress) {
+                        logAction("Evento DLT recibido - Actualizando consola DLT (con datos)...");
+                        fetchDltList(true, false, false, true); // silent = true
+                    } else {
+                        logAction("Evento DLT recibido - Actualizando consola DLT (solo paginación)...");
+                        fetchDltList(true, false, true); // isRealtimeUpdate = true
+                    }
                 } else {
                     dltDataStale = true;
                 }
@@ -1214,8 +1222,14 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    logAction("Evento de reproceso recibido - Actualizando consola DLT...");
-                    fetchDltList(true, false, false);
+                    const hasInProgress = dltData && dltData.some(dlt => dlt.lastReprocessResult === 'IN_PROGRESS');
+                    if (hasInProgress) {
+                        logAction("Evento de reproceso recibido - Actualizando consola DLT (con datos)...");
+                        fetchDltList(true, false, false, true); // silent = true
+                    } else {
+                        logAction("Evento de reproceso recibido - Actualizando consola DLT (solo paginación)...");
+                        fetchDltList(true, false, true); // isRealtimeUpdate = true
+                    }
                 } else {
                     dltDataStale = true;
                 }
@@ -1619,7 +1633,7 @@ async function fetchTopics() {
     }
 }
 
-async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtimeUpdate = false) {
+async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtimeUpdate = false, silent = false) {
     let signal = null;
     if (isRealtimeUpdate) {
         if (dltRealtimeAbortController) {
@@ -1638,7 +1652,7 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
     const tbody = document.getElementById('tbody-dlt');
     const paginatorContainer = document.getElementById('dlt-pagination');
 
-    if (!isRealtimeUpdate) {
+    if (!isRealtimeUpdate && !silent) {
         if (tbody) {
             tbody.innerHTML = `
                 <tr>
@@ -1715,6 +1729,8 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
         
         const totalItems = resData.totalItems || 0;
         const totalPages = resData.totalPages || 0;
+        dltTotalItems = totalItems;
+        dltTotalPages = totalPages;
 
         // Update UI panels related to DLT console
         updateHeaderTimestamp();
@@ -2612,7 +2628,17 @@ function renderDltSummaryStats(pending = 0, success = 0, failed = 0, total = 0) 
     document.getElementById('lbl-dlt-stat-total').textContent = total;
 }
 
-function renderDltTable(totalItems = 0, totalPages = 0) {
+function renderDltTable(totalItems, totalPages) {
+    if (totalItems === undefined || totalItems === null) {
+        totalItems = dltTotalItems;
+    } else {
+        dltTotalItems = totalItems;
+    }
+    if (totalPages === undefined || totalPages === null) {
+        totalPages = dltTotalPages;
+    } else {
+        dltTotalPages = totalPages;
+    }
     const tbody = document.getElementById('tbody-dlt');
     if (!tbody) return;
     const chkAll = document.getElementById('chk-select-all');
@@ -3014,7 +3040,7 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
                 fetchGlobalMetrics();
                 fetchTopics();
                 if (isDltTabActive) {
-                    fetchDltList(true, false, false);
+                    fetchDltList(true, false, false, true); // silent = true
                 } else {
                     dltDataStale = true;
                 }
@@ -3215,7 +3241,7 @@ function reprocessBatch(requestPayload, btn) {
             fetchGlobalMetrics();
             fetchTopics();
             if (isDltTabActive) {
-                fetchDltList(true, false, false);
+                fetchDltList(true, false, false, true); // silent = true
             } else {
                 dltDataStale = true;
             }
