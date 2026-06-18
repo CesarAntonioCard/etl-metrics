@@ -149,6 +149,7 @@ let sseConnectionLossCountdownInterval = null;
 let sseConnectionLossTimeoutId = null;
 let isShowingInactivityModal = false;
 let isShowingConnectionLossModal = false;
+let silentReconnectTimeoutId = null;
 
 // Activity detection state
 let lastTotalReceived = null;
@@ -246,6 +247,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadAllData();
     await loadLevels();
     await loadLevelRuns(); // Load level runs from database
+
+    // Visibility change listener to handle background tab behavior
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            if (!sseSource) {
+                if (silentReconnectTimeoutId) {
+                    clearTimeout(silentReconnectTimeoutId);
+                    silentReconnectTimeoutId = null;
+                }
+                logAction("Pestaña activa detectada. Reestableciendo conexión...");
+                connectSSE();
+                loadAllData();
+            } else {
+                resetSseInactivityTimer();
+            }
+        }
+    });
 });
 
 // Tab Navigation management
@@ -1117,6 +1135,12 @@ function flashActivityStatus() {
     }, 1500);
 }
 
+function attemptSilentReconnect() {
+    if (sseSource) return; // already connected or connecting
+    logAction("Intentando reconexión silenciosa en segundo plano...");
+    connectSSE();
+}
+
 // SSE Connection Manager
 function connectSSE() {
     inactivityPromptShownThisLaunch = false;
@@ -1342,6 +1366,15 @@ function connectSSE() {
         if (sseInactivityTimeoutId) {
             clearTimeout(sseInactivityTimeoutId);
             sseInactivityTimeoutId = null;
+        }
+
+        if (document.visibilityState === 'hidden') {
+            logAction("Conexión perdida en segundo plano. Intentando reconexión silenciosa en 5 segundos...");
+            if (silentReconnectTimeoutId) clearTimeout(silentReconnectTimeoutId);
+            silentReconnectTimeoutId = setTimeout(() => {
+                attemptSilentReconnect();
+            }, 5000);
+            return;
         }
 
         // Trigger connection loss prompt
@@ -2000,7 +2033,11 @@ function resetSseInactivityTimer() {
     // Schedule the next inactivity check in 20 seconds only if it hasn't been shown in this launch
     if (sseSource && !inactivityPromptShownThisLaunch) {
         sseInactivityTimeoutId = setTimeout(() => {
-            triggerSseInactivityPrompt();
+            if (document.visibilityState === 'hidden') {
+                resetSseInactivityTimer();
+            } else {
+                triggerSseInactivityPrompt();
+            }
         }, 20000);
     }
 }
@@ -2272,8 +2309,10 @@ function renderMicroservicesView() {
         let msDurationValue = '0s';
         if (runToUse) {
             msDurationLabel = 'Duración Real';
-            if (ms.lastMessageTimestamp && ms.lastMessageTimestamp >= parseDate(runToUse.startTime).getTime()) {
-                const msRealDurationSecs = Math.round((ms.lastMessageTimestamp - parseDate(runToUse.startTime).getTime()) / 1000);
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const adjustedStartTime = parseDate(runToUse.startTime).getTime() + offset;
+            if (ms.lastMessageTimestamp && ms.lastMessageTimestamp >= adjustedStartTime) {
+                const msRealDurationSecs = Math.round((ms.lastMessageTimestamp - adjustedStartTime) / 1000);
                 msDurationValue = formatDurationSecs(msRealDurationSecs);
             } else {
                 msDurationValue = '0s';
@@ -2285,7 +2324,8 @@ function renderMicroservicesView() {
 
         let isRealDurationActive = false;
         if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
             if (timeSinceLastMsg <= 5000) {
                 isRealDurationActive = true;
             }
@@ -3685,7 +3725,8 @@ function startActiveLevelTimer() {
                 let msDurationColorVal = 'var(--success)';
 
                 if (globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-                    const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+                    const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+                    const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
                     if (timeSinceLastMsg <= 5000) {
                         realDurationClass = 'live-info-val text-warning';
                         msDurationColorVal = 'var(--warning)';
@@ -3963,7 +4004,8 @@ function updateLiveInfoPanel() {
 
         let isRealDurationActive = false;
         if (activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
             if (timeSinceLastMsg <= 5000) {
                 isRealDurationActive = true;
             }
@@ -4853,9 +4895,11 @@ function updateActiveLevelRunMetrics() {
         activeLevelRun.totalDlt = globalMetricsData.totalMsgDLQRemaining || 0;
         activeLevelRun.lastUpdated = new Date().toISOString();
 
-        if (globalMetricsData.lastMessageTimestamp && globalMetricsData.lastMessageTimestamp >= parseDate(activeLevelRun.startTime).getTime()) {
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const adjustedStartTime = parseDate(activeLevelRun.startTime).getTime() + offset;
+        if (globalMetricsData.lastMessageTimestamp && globalMetricsData.lastMessageTimestamp >= adjustedStartTime) {
             activeLevelRun.realEndTime = new Date(globalMetricsData.lastMessageTimestamp).toISOString();
-            activeLevelRun.realDuration = Math.round((globalMetricsData.lastMessageTimestamp - parseDate(activeLevelRun.startTime).getTime()) / 1000);
+            activeLevelRun.realDuration = Math.round((globalMetricsData.lastMessageTimestamp - adjustedStartTime) / 1000);
         } else {
             activeLevelRun.realDuration = 0;
             activeLevelRun.realEndTime = null;
