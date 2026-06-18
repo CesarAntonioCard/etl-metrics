@@ -88,6 +88,8 @@ let globalMetricsData = null;
 let topicsData = [];
 let dltData = [];
 let dltDataStale = true;
+let dltTotalItems = 0;
+let dltTotalPages = 0;
 let refreshIntervalId = null;
 let sseSource = null;
 let dltCurrentPage = 1;
@@ -147,6 +149,7 @@ let sseConnectionLossCountdownInterval = null;
 let sseConnectionLossTimeoutId = null;
 let isShowingInactivityModal = false;
 let isShowingConnectionLossModal = false;
+let silentReconnectTimeoutId = null;
 
 // Activity detection state
 let lastTotalReceived = null;
@@ -162,6 +165,7 @@ let dltBadgeTimeout = null;
 // UI Persistence states across refreshes
 let expandedDltIds = new Set();
 let selectedDltIds = new Set();
+let dltItemsCache = new Map();
 let actionLogs = [];
 
 // Global DLT console filter states
@@ -243,6 +247,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadAllData();
     await loadLevels();
     await loadLevelRuns(); // Load level runs from database
+
+    // Visibility change listener to handle background tab behavior
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            if (!sseSource) {
+                if (silentReconnectTimeoutId) {
+                    clearTimeout(silentReconnectTimeoutId);
+                    silentReconnectTimeoutId = null;
+                }
+                logAction("Pestaña activa detectada. Reestableciendo conexión...");
+                connectSSE();
+                loadAllData();
+            } else {
+                resetSseInactivityTimer();
+            }
+        }
+    });
 });
 
 // Tab Navigation management
@@ -424,7 +445,9 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     inputHeaderType.value = headerType || '';
                 }
                 const validateReprocessSelection = () => {
-                    if (batchInfo && batchInfo.sendCount === 0) {
+                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+                    if (batchInfo && batchInfo.sendCount === 0 && !headerVal) {
                         btnAction.disabled = true;
                         btnAction.style.opacity = '0.5';
                         btnAction.style.pointerEvents = 'none';
@@ -432,7 +455,6 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     }
 
                     const selectedVal = selectTopicType.value;
-                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
 
                     // Si el campo header type está vacío, deshabilitar botón
                     if (!headerVal) {
@@ -649,6 +671,7 @@ function initControlListeners() {
                     lastTotalReceived = null;
                     expandedDltIds.clear();
                     selectedDltIds.clear();
+                    dltItemsCache.clear();
                     clearLevelRunsLocalStorage();
                     loadAllData();
                 })
@@ -827,15 +850,49 @@ function initControlListeners() {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        const confirmed = await showConfirmModal(
-            'Reprocesar Seleccionados',
-            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados?`,
-            'warning',
-            null, null, false, 'Escriba aquí...', '', null, true, null
-        );
+        // Recuperar los ítems seleccionados desde el cache
+        const selectedItems = ids.map(id => dltItemsCache.get(id)).filter(Boolean);
+        
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = selectedItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = selectedItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(selectedItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            const topicName = uniqueTopics[0];
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Seleccionados',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Múltiples Tópicos: No se permiten opciones de reprocesamiento (showReprocessOptions = false)
+            confirmed = await showConfirmModal(
+                'Reprocesar Seleccionados',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán usando sus cabeceras correspondientes.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
 
         if (confirmed) {
-            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, e.currentTarget);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? selectedItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
+
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, e.currentTarget);
         }
     });
 
@@ -986,7 +1043,9 @@ function initControlListeners() {
 
             if (confirmed) {
                 // Proceder a enviar los mensajes con cabecera usando el lote tipo 'IDS'
-                const targetIds = itemsWithHeader.map(item => item.dltId);
+                const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                    ? nonSuccessfulItems.map(item => item.dltId)
+                    : itemsWithHeader.map(item => item.dltId);
                 reprocessBatch({
                     type: 'IDS',
                     ids: targetIds,
@@ -1074,6 +1133,12 @@ function flashActivityStatus() {
             updateActivityStatus('active');
         }
     }, 1500);
+}
+
+function attemptSilentReconnect() {
+    if (sseSource) return; // already connected or connecting
+    logAction("Intentando reconexión silenciosa en segundo plano...");
+    connectSSE();
 }
 
 // SSE Connection Manager
@@ -1183,8 +1248,14 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    logAction("Evento DLT recibido - Actualizando consola DLT...");
-                    fetchDltList(true, false, false);
+                    const hasInProgress = dltData && dltData.some(dlt => dlt.lastReprocessResult === 'IN_PROGRESS');
+                    if (hasInProgress) {
+                        logAction("Evento DLT recibido - Actualizando consola DLT (con datos)...");
+                        fetchDltList(true, false, false, true); // silent = true
+                    } else {
+                        logAction("Evento DLT recibido - Actualizando consola DLT (solo paginación)...");
+                        fetchDltList(true, false, true); // isRealtimeUpdate = true
+                    }
                 } else {
                     dltDataStale = true;
                 }
@@ -1214,8 +1285,14 @@ function connectSSE() {
                 const activeTab = document.querySelector('.menu-item.active');
                 const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
                 if (isDltTabActive) {
-                    logAction("Evento de reproceso recibido - Actualizando consola DLT...");
-                    fetchDltList(true, false, false);
+                    const hasInProgress = dltData && dltData.some(dlt => dlt.lastReprocessResult === 'IN_PROGRESS');
+                    if (hasInProgress) {
+                        logAction("Evento de reproceso recibido - Actualizando consola DLT (con datos)...");
+                        fetchDltList(true, false, false, true); // silent = true
+                    } else {
+                        logAction("Evento de reproceso recibido - Actualizando consola DLT (solo paginación)...");
+                        fetchDltList(true, false, true); // isRealtimeUpdate = true
+                    }
                 } else {
                     dltDataStale = true;
                 }
@@ -1289,6 +1366,15 @@ function connectSSE() {
         if (sseInactivityTimeoutId) {
             clearTimeout(sseInactivityTimeoutId);
             sseInactivityTimeoutId = null;
+        }
+
+        if (document.visibilityState === 'hidden') {
+            logAction("Conexión perdida en segundo plano. Intentando reconexión silenciosa en 5 segundos...");
+            if (silentReconnectTimeoutId) clearTimeout(silentReconnectTimeoutId);
+            silentReconnectTimeoutId = setTimeout(() => {
+                attemptSilentReconnect();
+            }, 5000);
+            return;
         }
 
         // Trigger connection loss prompt
@@ -1619,7 +1705,7 @@ async function fetchTopics() {
     }
 }
 
-async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtimeUpdate = false) {
+async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtimeUpdate = false, silent = false) {
     let signal = null;
     if (isRealtimeUpdate) {
         if (dltRealtimeAbortController) {
@@ -1638,7 +1724,7 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
     const tbody = document.getElementById('tbody-dlt');
     const paginatorContainer = document.getElementById('dlt-pagination');
 
-    if (!isRealtimeUpdate) {
+    if (!isRealtimeUpdate && !silent) {
         if (tbody) {
             tbody.innerHTML = `
                 <tr>
@@ -1715,6 +1801,8 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
         
         const totalItems = resData.totalItems || 0;
         const totalPages = resData.totalPages || 0;
+        dltTotalItems = totalItems;
+        dltTotalPages = totalPages;
 
         // Update UI panels related to DLT console
         updateHeaderTimestamp();
@@ -1748,6 +1836,9 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
             renderDltPagination(totalItems);
         } else {
             dltData = resData.items || [];
+            if (dltData) {
+                dltData.forEach(item => dltItemsCache.set(item.dltId, item));
+            }
             renderDltTable(totalItems, totalPages);
         }
 
@@ -1942,7 +2033,11 @@ function resetSseInactivityTimer() {
     // Schedule the next inactivity check in 20 seconds only if it hasn't been shown in this launch
     if (sseSource && !inactivityPromptShownThisLaunch) {
         sseInactivityTimeoutId = setTimeout(() => {
-            triggerSseInactivityPrompt();
+            if (document.visibilityState === 'hidden') {
+                resetSseInactivityTimer();
+            } else {
+                triggerSseInactivityPrompt();
+            }
         }, 20000);
     }
 }
@@ -2140,16 +2235,18 @@ function renderMicroserviceHealthChecklist() {
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
         
-        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
+        const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
 
-        if (isProcessing) {
-            dotClass = 'health-dot-warning';
-            statusText = 'PROCESANDO';
-            statusColor = 'var(--warning)';
-        } else if (remaining > 0) {
+        if (remaining > 0) {
             dotClass = 'health-dot-red';
             statusText = `${remaining} DLTs`;
             statusColor = 'var(--danger)';
+        }
+
+        if (isProcessing) {
+            dotClass = 'health-dot-warning health-dot-processing-blink';
         }
 
         const item = document.createElement('div');
@@ -2194,7 +2291,9 @@ function renderMicroservicesView() {
         const dltCount = ms.msgDLQRemaining;
         const isHealthy = dltCount === 0;
 
-        const isProcessing = (isActiveRun && ms.msgPending > 0) || !!ms.reprocessing;
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
+        const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
@@ -2214,8 +2313,10 @@ function renderMicroservicesView() {
         let msDurationValue = '0s';
         if (runToUse) {
             msDurationLabel = 'Duración Real';
-            if (ms.lastMessageTimestamp && ms.lastMessageTimestamp >= parseDate(runToUse.startTime).getTime()) {
-                const msRealDurationSecs = Math.round((ms.lastMessageTimestamp - parseDate(runToUse.startTime).getTime()) / 1000);
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const adjustedStartTime = parseDate(runToUse.startTime).getTime() + offset;
+            if (ms.lastMessageTimestamp && ms.lastMessageTimestamp >= adjustedStartTime) {
+                const msRealDurationSecs = Math.round((ms.lastMessageTimestamp - adjustedStartTime) / 1000);
                 msDurationValue = formatDurationSecs(msRealDurationSecs);
             } else {
                 msDurationValue = '0s';
@@ -2227,7 +2328,8 @@ function renderMicroservicesView() {
 
         let isRealDurationActive = false;
         if (activeLevelRun && activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
             if (timeSinceLastMsg <= 5000) {
                 isRealDurationActive = true;
             }
@@ -2612,7 +2714,17 @@ function renderDltSummaryStats(pending = 0, success = 0, failed = 0, total = 0) 
     document.getElementById('lbl-dlt-stat-total').textContent = total;
 }
 
-function renderDltTable(totalItems = 0, totalPages = 0) {
+function renderDltTable(totalItems, totalPages) {
+    if (totalItems === undefined || totalItems === null) {
+        totalItems = dltTotalItems;
+    } else {
+        dltTotalItems = totalItems;
+    }
+    if (totalPages === undefined || totalPages === null) {
+        totalPages = dltTotalPages;
+    } else {
+        dltTotalPages = totalPages;
+    }
     const tbody = document.getElementById('tbody-dlt');
     if (!tbody) return;
     const chkAll = document.getElementById('chk-select-all');
@@ -3014,7 +3126,7 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
                 fetchGlobalMetrics();
                 fetchTopics();
                 if (isDltTabActive) {
-                    fetchDltList(true, false, false);
+                    fetchDltList(true, false, false, true); // silent = true
                 } else {
                     dltDataStale = true;
                 }
@@ -3087,7 +3199,9 @@ window.triggerReprocessMS = async function(msName, btn) {
         }
 
         if (confirmed) {
-            const targetIds = itemsWithHeader.map(item => item.dltId);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? nonSuccessfulItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
             reprocessBatch({
                 type: 'IDS',
                 ids: targetIds,
@@ -3161,7 +3275,9 @@ window.triggerReprocessTopic = async function(topicName, btn) {
         }
 
         if (confirmed) {
-            const targetIds = itemsWithHeader.map(item => item.dltId);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? nonSuccessfulItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
             reprocessBatch({
                 type: 'IDS',
                 ids: targetIds,
@@ -3215,7 +3331,7 @@ function reprocessBatch(requestPayload, btn) {
             fetchGlobalMetrics();
             fetchTopics();
             if (isDltTabActive) {
-                fetchDltList(true, false, false);
+                fetchDltList(true, false, false, true); // silent = true
             } else {
                 dltDataStale = true;
             }
@@ -3613,7 +3729,8 @@ function startActiveLevelTimer() {
                 let msDurationColorVal = 'var(--success)';
 
                 if (globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-                    const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+                    const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+                    const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
                     if (timeSinceLastMsg <= 5000) {
                         realDurationClass = 'live-info-val text-warning';
                         msDurationColorVal = 'var(--warning)';
@@ -3891,7 +4008,8 @@ function updateLiveInfoPanel() {
 
         let isRealDurationActive = false;
         if (activeLevelRun.status === 'PROCESANDO' && globalMetricsData && globalMetricsData.lastMessageTimestamp) {
-            const timeSinceLastMsg = Date.now() - globalMetricsData.lastMessageTimestamp;
+            const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+            const timeSinceLastMsg = (Date.now() + offset) - globalMetricsData.lastMessageTimestamp;
             if (timeSinceLastMsg <= 5000) {
                 isRealDurationActive = true;
             }
@@ -4781,9 +4899,11 @@ function updateActiveLevelRunMetrics() {
         activeLevelRun.totalDlt = globalMetricsData.totalMsgDLQRemaining || 0;
         activeLevelRun.lastUpdated = new Date().toISOString();
 
-        if (globalMetricsData.lastMessageTimestamp && globalMetricsData.lastMessageTimestamp >= parseDate(activeLevelRun.startTime).getTime()) {
+        const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
+        const adjustedStartTime = parseDate(activeLevelRun.startTime).getTime() + offset;
+        if (globalMetricsData.lastMessageTimestamp && globalMetricsData.lastMessageTimestamp >= adjustedStartTime) {
             activeLevelRun.realEndTime = new Date(globalMetricsData.lastMessageTimestamp).toISOString();
-            activeLevelRun.realDuration = Math.round((globalMetricsData.lastMessageTimestamp - parseDate(activeLevelRun.startTime).getTime()) / 1000);
+            activeLevelRun.realDuration = Math.round((globalMetricsData.lastMessageTimestamp - adjustedStartTime) / 1000);
         } else {
             activeLevelRun.realDuration = 0;
             activeLevelRun.realEndTime = null;
