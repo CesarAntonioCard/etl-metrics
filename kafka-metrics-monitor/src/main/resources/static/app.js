@@ -164,6 +164,7 @@ let dltBadgeTimeout = null;
 // UI Persistence states across refreshes
 let expandedDltIds = new Set();
 let selectedDltIds = new Set();
+let dltItemsCache = new Map();
 let actionLogs = [];
 
 // Global DLT console filter states
@@ -426,7 +427,9 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     inputHeaderType.value = headerType || '';
                 }
                 const validateReprocessSelection = () => {
-                    if (batchInfo && batchInfo.sendCount === 0) {
+                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
+
+                    if (batchInfo && batchInfo.sendCount === 0 && !headerVal) {
                         btnAction.disabled = true;
                         btnAction.style.opacity = '0.5';
                         btnAction.style.pointerEvents = 'none';
@@ -434,7 +437,6 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
                     }
 
                     const selectedVal = selectTopicType.value;
-                    const headerVal = inputHeaderType ? inputHeaderType.value.trim() : '';
 
                     // Si el campo header type está vacío, deshabilitar botón
                     if (!headerVal) {
@@ -651,6 +653,7 @@ function initControlListeners() {
                     lastTotalReceived = null;
                     expandedDltIds.clear();
                     selectedDltIds.clear();
+                    dltItemsCache.clear();
                     clearLevelRunsLocalStorage();
                     loadAllData();
                 })
@@ -829,15 +832,49 @@ function initControlListeners() {
         const ids = Array.from(selectedDltIds);
         if (ids.length === 0) return;
 
-        const confirmed = await showConfirmModal(
-            'Reprocesar Seleccionados',
-            `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados?`,
-            'warning',
-            null, null, false, 'Escriba aquí...', '', null, true, null
-        );
+        // Recuperar los ítems seleccionados desde el cache
+        const selectedItems = ids.map(id => dltItemsCache.get(id)).filter(Boolean);
+        
+        // Agrupar con y sin cabecera
+        const itemsWithHeader = selectedItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
+        const itemsWithoutHeader = selectedItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
+
+        const uniqueTopics = Array.from(new Set(selectedItems.map(item => item.topic)));
+        let confirmed = null;
+
+        if (uniqueTopics.length === 1) {
+            const topicName = uniqueTopics[0];
+            const commonHeader = itemsWithHeader.length > 0 ? itemsWithHeader[0].originalTypeHeaderId : '';
+
+            confirmed = await showConfirmModal(
+                'Reprocesar Seleccionados',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados para el tópico <strong>${topicName}</strong>?<br/>Podrás cambiar el tópico por el sufijo que corresponda e ingresar la cabecera única.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, true, topicName, commonHeader,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        } else {
+            // Múltiples Tópicos: No se permiten opciones de reprocesamiento (showReprocessOptions = false)
+            confirmed = await showConfirmModal(
+                'Reprocesar Seleccionados',
+                `¿Estás seguro de que deseas reprogramar el reprocesamiento de los <strong>${ids.length}</strong> errores DLT seleccionados de <strong>${uniqueTopics.length}</strong> tópicos diferentes?<br/>Los mensajes se enviarán usando sus cabeceras correspondientes.`,
+                'warning',
+                null, null, false, 'Escriba aquí...', '', null, false, null, null,
+                { sendCount: itemsWithHeader.length, noHeaderIds: itemsWithoutHeader.map(i => i.dltId) }
+            );
+        }
 
         if (confirmed) {
-            reprocessBatch({ type: 'IDS', ids, targetTopicType: confirmed.targetTopicType, customHeaderType: confirmed.customHeaderType }, e.currentTarget);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? selectedItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
+
+            reprocessBatch({
+                type: 'IDS',
+                ids: targetIds,
+                targetTopicType: confirmed.targetTopicType || null,
+                customHeaderType: confirmed.customHeaderType || null
+            }, e.currentTarget);
         }
     });
 
@@ -988,7 +1025,9 @@ function initControlListeners() {
 
             if (confirmed) {
                 // Proceder a enviar los mensajes con cabecera usando el lote tipo 'IDS'
-                const targetIds = itemsWithHeader.map(item => item.dltId);
+                const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                    ? nonSuccessfulItems.map(item => item.dltId)
+                    : itemsWithHeader.map(item => item.dltId);
                 reprocessBatch({
                     type: 'IDS',
                     ids: targetIds,
@@ -1764,6 +1803,9 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
             renderDltPagination(totalItems);
         } else {
             dltData = resData.items || [];
+            if (dltData) {
+                dltData.forEach(item => dltItemsCache.set(item.dltId, item));
+            }
             renderDltTable(totalItems, totalPages);
         }
 
@@ -3113,7 +3155,9 @@ window.triggerReprocessMS = async function(msName, btn) {
         }
 
         if (confirmed) {
-            const targetIds = itemsWithHeader.map(item => item.dltId);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? nonSuccessfulItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
             reprocessBatch({
                 type: 'IDS',
                 ids: targetIds,
@@ -3187,7 +3231,9 @@ window.triggerReprocessTopic = async function(topicName, btn) {
         }
 
         if (confirmed) {
-            const targetIds = itemsWithHeader.map(item => item.dltId);
+            const targetIds = (confirmed.customHeaderType && confirmed.customHeaderType.trim() !== "")
+                ? nonSuccessfulItems.map(item => item.dltId)
+                : itemsWithHeader.map(item => item.dltId);
             reprocessBatch({
                 type: 'IDS',
                 ids: targetIds,
