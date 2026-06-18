@@ -2239,14 +2239,14 @@ function renderMicroserviceHealthChecklist() {
         const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
         const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
 
-        if (isProcessing) {
-            dotClass = 'health-dot-warning';
-            statusText = 'PROCESANDO';
-            statusColor = 'var(--warning)';
-        } else if (remaining > 0) {
+        if (remaining > 0) {
             dotClass = 'health-dot-red';
             statusText = `${remaining} DLTs`;
             statusColor = 'var(--danger)';
+        }
+
+        if (isProcessing) {
+            dotClass = 'health-dot-warning health-dot-processing-blink';
         }
 
         const item = document.createElement('div');
