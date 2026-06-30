@@ -166,7 +166,7 @@ public class MetricsConsumerServiceCR {
             long activeRunMaxTimestamp = 0L;
 
             List<Long> dltIdsToSuccess = new ArrayList<>();
-            Set<String> reprocessCountTopics = new HashSet<>();
+            Map<String, Long> reprocessCountTopicsMap = new HashMap<>();
             Set<String> dltSuccessMicroservices = new HashSet<>();
 
             for (ConsumerRecord<String, String> record : records) {
@@ -206,7 +206,7 @@ public class MetricsConsumerServiceCR {
                     if (dltIdHeader != null) {
                         Long dltId = Long.valueOf(new String(dltIdHeader.value()));
                         dltIdsToSuccess.add(dltId);
-                        reprocessCountTopics.add(topic);
+                        reprocessCountTopicsMap.merge(topic, 1L, Long::sum);
                         dltSuccessMicroservices.add(microservice);
                     }
 
@@ -244,13 +244,13 @@ public class MetricsConsumerServiceCR {
                 }
             }
 
-            for (String topic : reprocessCountTopics) {
+            reprocessCountTopicsMap.forEach((topic, count) -> {
                 try {
-                    metricsRepository.incrementSuccessReprocessCount(topic);
+                    metricsRepository.incrementSuccessReprocessCount(topic, count);
                 } catch (Exception e) {
                     log.error("Error incrementing success reprocess count: {}", e.getMessage(), e);
                 }
-            }
+            });
 
             Set<String> uniqueMicroservices = new HashSet<>(keyToMicroservice.values());
             for (String microservice : uniqueMicroservices) {

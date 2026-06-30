@@ -55,6 +55,10 @@ public class DltReprocessService {
     }
 
     public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType, String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
+        return reprocess(errorDLTId, targetTopicType, customHeaderType, null);
+    }
+
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType, String customHeaderType, String customPayload) throws JsonProcessingException, ClassNotFoundException {
 
         try {
             // Get entity error
@@ -67,6 +71,12 @@ public class DltReprocessService {
                 String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
                 log.error(errorMsg);
                 return ApiDtoResponse.error(errorMsg, "DLT_NOT_FOUND");
+            }
+
+            if (customPayload != null && !customPayload.trim().isEmpty()) {
+                errorDltEntity.setOriginalValue(customPayload);
+                errorDltEntity = dltErrorsRepository.save(errorDltEntity);
+                log.info("Overrode originalValue with customPayload for DLT ID: {}", errorDLTId);
             }
 
             if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {

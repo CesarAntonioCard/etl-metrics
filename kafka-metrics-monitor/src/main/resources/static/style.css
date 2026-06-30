@@ -989,11 +989,17 @@ body.sidebar-collapsed .sidebar-footer button {
 }
 
 .table-wrapper {
-    overflow-x: auto;
+    overflow-x: hidden;
     overflow-y: auto;
     width: 100%;
     flex-grow: 1;
     min-height: 0;
+}
+
+@media (max-width: 1024px) {
+    .table-wrapper {
+        overflow-x: auto;
+    }
 }
 
 table {
@@ -1015,6 +1021,9 @@ th {
     position: sticky;
     top: 0;
     z-index: 3;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 td {
@@ -1022,6 +1031,9 @@ td {
     border-bottom: 1px solid var(--border-color);
     color: var(--text-main);
     vertical-align: middle;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 tr:last-child td {

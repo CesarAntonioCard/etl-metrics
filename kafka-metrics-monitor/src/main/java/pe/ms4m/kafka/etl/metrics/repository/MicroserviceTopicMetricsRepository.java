@@ -131,11 +131,11 @@ public interface MicroserviceTopicMetricsRepository extends JpaRepository<Micros
     @Modifying
     @Transactional
     @Query(value = """
-            UPDATE "METRICS"."microservice_topic_metrics"\s
-            SET success_reprocess_count = success_reprocess_count + 1
+            UPDATE "METRICS"."microservice_topic_metrics" 
+            SET success_reprocess_count = success_reprocess_count + :count
             WHERE topic_name = :topic
         """, nativeQuery = true)
-    void incrementSuccessReprocessCount(@Param("topic")String topic);
+    void incrementSuccessReprocessCount(@Param("topic") String topic, @Param("count") long count);
 
     boolean existsByOriginalTypeHeaderId(String originalTypeHeaderId);
 }
