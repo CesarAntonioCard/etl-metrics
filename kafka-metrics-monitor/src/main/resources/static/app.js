@@ -5034,9 +5034,13 @@ window.exportFilteredDltErrors = async function() {
             page: 0,
             size: 1000000,
             microservice: msFilter,
+            microserviceMode: dltFilterMsMode,
             topic: topicFilter,
+            topicMode: dltFilterTopicMode,
             status: statusFilter,
+            statusMode: dltFilterStatusMode,
             errorType: typeFilter,
+            errorTypeMode: dltFilterTypeMode,
             search: searchQuery
         });
 
