@@ -3940,7 +3940,7 @@ function triggerLevelSelectionConfirmation(levelName) {
     }
 }
 
-function startLevelEmission(levelName) {
+async function startLevelEmission(levelName) {
     logAction(`Iniciando emisión de datos para ${levelName}...`);
 
     // If there is an active level run already, stop it first as PAUSADO instead of DESCONECTADO
@@ -3952,9 +3952,28 @@ function startLevelEmission(levelName) {
         stopActiveLevelRun('PAUSADO');
     }
 
-    // Calculate version name
-    const pastRuns = levelRuns.filter(r => r.level === levelName);
-    const versionName = pastRuns.length === 0 ? levelName : `${levelName} (Versión ${pastRuns.length + 1})`;
+    // Calculate version name based on all runs sharing the same base level name
+    const baseLevelName = levelName.replace(/\s\(Versión\s\d+\)$/i, '');
+    const pastRuns = levelRuns.filter(r => r.level.replace(/\s\(Versión\s\d+\)$/i, '') === baseLevelName);
+    const versionName = pastRuns.length === 0 ? baseLevelName : `${baseLevelName} (Versión ${pastRuns.length + 1})`;
+
+    // If it's a new version/block of an existing level, save it as a new level option in the database
+    let levelToSave = levelName;
+    if (versionName !== levelName) {
+        try {
+            const levelResponse = await fetch(`${API_BASE}/levels`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: versionName })
+            });
+            if (levelResponse.ok) {
+                levelToSave = versionName;
+                await loadLevels(versionName);
+            }
+        } catch (err) {
+            console.error("Error creating new level version in database:", err);
+        }
+    }
 
     // Connect SSE
     connectSSE();
@@ -3965,7 +3984,7 @@ function startLevelEmission(levelName) {
     const topicFilter = filterEl ? filterEl.value : 'TODOS';
     activeLevelRun = {
         id: Date.now(),
-        level: levelName,
+        level: levelToSave,
         versionName: versionName,
         startTime: startTime.toISOString(),
         endTime: null,
