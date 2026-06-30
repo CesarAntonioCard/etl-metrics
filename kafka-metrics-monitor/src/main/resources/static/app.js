@@ -167,6 +167,7 @@ let dltBadgeTimeout = null;
 let expandedDltIds = new Set();
 let selectedDltIds = new Set();
 let dltItemsCache = new Map();
+let dltModifiedPayloads = {};
 let actionLogs = [];
 
 // Global DLT console filter states
@@ -3103,8 +3104,8 @@ function renderDetailsRow(dltId, masterRowElement) {
                             <button class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;" onclick="copyTextToClipboard(this, document.getElementById('textarea-payload-${dltId}').value)" title="Copiar Payload">
                                 <i data-lucide="copy" style="width: 12px; height: 12px;"></i> Copiar
                             </button>
-                            <button class="btn btn-primary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;" onclick="reprocessDltWithModifiedPayload(${dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
-                                <i data-lucide="play" style="width: 12px; height: 12px;"></i> Guardar y Reprocesar
+                            <button class="btn btn-primary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;" onclick="saveDltModifiedPayload(${dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                                <i data-lucide="save" style="width: 12px; height: 12px;"></i> Guardar
                             </button>
                         </div>
                     </div>
@@ -3168,7 +3169,13 @@ window.triggerReprocessSingle = async function (dltId, topicName, originalTypeHe
     }
     const queryString = params.length > 0 ? `?${params.join('&')}` : '';
     const url = `${API_BASE}/dlt/reprocess/${dltId}${queryString}`;
-    fetch(url, { method: 'POST' })
+    const fetchOptions = { method: 'POST' };
+    const customPayload = dltModifiedPayloads[dltId];
+    if (customPayload) {
+        fetchOptions.headers = { 'Content-Type': 'text/plain' };
+        fetchOptions.body = customPayload;
+    }
+    fetch(url, fetchOptions)
         .then(res => res.json())
         .then(response => {
             const elapsed = Date.now() - startTime;
@@ -3176,6 +3183,7 @@ window.triggerReprocessSingle = async function (dltId, topicName, originalTypeHe
             setTimeout(() => {
                 toggleButtonLoading(btn, false);
                 if (response.success) {
+                    delete dltModifiedPayloads[dltId];
                     showToast('Reproceso Iniciado', `Se ha solicitado el reprocesamiento del DLT #${dltId}.`, 'success');
                     logAction(`Solicitud de reproceso enviada para DLT #${dltId}.`);
                 } else {
@@ -3209,7 +3217,7 @@ window.triggerReprocessSingle = async function (dltId, topicName, originalTypeHe
         });
 };
 
-window.reprocessDltWithModifiedPayload = async function (dltId, btn) {
+window.saveDltModifiedPayload = async function (dltId, btn) {
     const textarea = document.getElementById(`textarea-payload-${dltId}`);
     if (!textarea) return;
     const modifiedPayload = textarea.value.trim();
@@ -3224,64 +3232,31 @@ window.reprocessDltWithModifiedPayload = async function (dltId, btn) {
     } catch (e) {
         const confirmed = await showConfirmModal(
             'JSON Inválido',
-            'El contenido ingresado no es un JSON válido. ¿Estás seguro de que deseas enviar el mensaje con este formato?',
+            'El contenido ingresado no es un JSON válido. ¿Estás seguro de que deseas guardar el mensaje con este formato?',
             'warning',
-            'Enviar de todos modos',
+            'Guardar de todos modos',
             'Cancelar'
         );
         if (!confirmed) return;
     }
 
-    const confirmedReprocess = await showConfirmModal(
-        'Reprocesar con Modificaciones',
-        `¿Estás seguro de que deseas guardar los cambios en el payload y reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
-        'warning'
+    const confirmedSave = await showConfirmModal(
+        'Guardar Modificación',
+        `¿Estás seguro de que deseas guardar los cambios en el payload para el error DLT <strong>#${dltId}</strong> en memoria? Se utilizará la próxima vez que reproceses este registro.`,
+        'warning',
+        'Guardar',
+        'Cancelar'
     );
-    if (!confirmedReprocess) return;
+    if (!confirmedSave) return;
 
     toggleButtonLoading(btn, true);
-    showToast('Enviando Reprocesamiento', `Procesando DLT #${dltId} con payload modificado...`, 'info');
-    logAction(`Enviando reprocesar DLT #${dltId} con payload modificado.`);
 
-    const startTime = Date.now();
-    fetch(`${API_BASE}/dlt/reprocess/${dltId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: modifiedPayload
-    })
-        .then(res => res.json())
-        .then(response => {
-            const elapsed = Date.now() - startTime;
-            const delay = Math.max(0, 400 - elapsed);
-            setTimeout(() => {
-                toggleButtonLoading(btn, false);
-                if (response.success) {
-                    showToast('Reproceso Iniciado', `Se ha solicitado el reprocesamiento con éxito.`, 'success');
-                    logAction(`Solicitud de reproceso enviada para DLT #${dltId} con payload modificado.`);
-                } else {
-                    showToast('Error de Reproceso', response.message || `Error al procesar DLT #${dltId}`, 'error');
-                    logAction(`Fallo al reprocesar DLT #${dltId} con payload modificado. Motivo: ${response.message || 'Error Desconocido'}`);
-                }
-
-                fetchGlobalMetrics();
-                fetchTopics();
-                const activeTab = document.querySelector('.menu-item.active');
-                const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
-                if (isDltTabActive) {
-                    fetchDltList(true, false, false, true); // silent = true
-                } else {
-                    dltDataStale = true;
-                }
-            }, delay);
-        })
-        .catch(err => {
-            const elapsed = Date.now() - startTime;
-            const delay = Math.max(0, 400 - elapsed);
-            setTimeout(() => {
-                toggleButtonLoading(btn, false);
-                showToast('Error', 'No se pudo conectar con el servidor para iniciar el reprocesamiento.', 'error');
-            }, delay);
-        });
+    setTimeout(() => {
+        dltModifiedPayloads[dltId] = modifiedPayload;
+        toggleButtonLoading(btn, false);
+        showToast('Guardado Exitoso', 'El payload modificado ha sido guardado temporalmente en memoria.', 'success');
+        logAction(`Payload modificado guardado en memoria para DLT #${dltId}.`);
+    }, 300);
 };
 
 window.triggerReprocessMS = async function (msName, btn) {
@@ -3443,6 +3418,12 @@ function reprocessBatch(requestPayload, btn) {
     showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
     logAction(`Iniciando lote de reproceso - Tipo: ${requestPayload.type} ${requestPayload.name || ''}`);
 
+    // Map all modified payloads currently stored in memory matching the batch
+    requestPayload.customPayloads = {};
+    for (const dltId in dltModifiedPayloads) {
+        requestPayload.customPayloads[dltId] = dltModifiedPayloads[dltId];
+    }
+
     const startTime = Date.now();
     fetch(`${API_BASE}/dlt/reprocess/batch`, {
         method: 'POST',
@@ -3460,6 +3441,13 @@ function reprocessBatch(requestPayload, btn) {
                     const toastTitle = requestPayload.type === 'MICROSERVICE' ? 'Lote enviado con éxito a reprocesar' : 'Lote Completado';
                     showToast(toastTitle, `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
                     logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
+
+                    // Clean successfully reprocessed items from custom payload cache
+                    if (result.successes) {
+                        result.successes.forEach(s => {
+                            delete dltModifiedPayloads[s.dltId];
+                        });
+                    }
 
                     if (requestPayload.type === 'IDS') {
                         selectedDltIds.clear();
