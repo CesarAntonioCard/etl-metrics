@@ -21,6 +21,7 @@ public class DltPageResponseDTO {
     private long pendingCount;
     private long successCount;
     private long failedCount;
+    private long inProgressCount;
     
     // Dropdown filters lists
     private List<String> distinctMicroservices;

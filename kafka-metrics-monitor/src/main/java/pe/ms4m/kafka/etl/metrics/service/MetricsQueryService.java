@@ -9,7 +9,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import pe.ms4m.kafka.etl.metrics.dto.*;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltPageResponseDTO;
 import pe.ms4m.kafka.etl.metrics.dto.statusdlt.DltStatusBatchResponse;
@@ -560,6 +563,7 @@ public class MetricsQueryService {
         long pendingCount = -1;
         long successCount = -1;
         long failedCount = -1;
+        long inProgressCount = -1;
         List<String> distinctMicroservices = null;
         List<String> distinctTopics = null;
         List<String> distinctErrorTypes = null;
@@ -604,21 +608,57 @@ public class MetricsQueryService {
                             .otherwise(0L)
             );
 
-            cq.multiselect(pendingExpr, successExpr, failedExpr);
+            jakarta.persistence.criteria.Expression<Long> inProgressExpr = cb.sum(
+                    cb.<Long>selectCase()
+                            .when(cb.and(
+                                    cb.equal(root.get("reprocessedSuccessfully"), false),
+                                    cb.equal(root.get("lastReprocessResult"), "IN_PROGRESS")
+                            ), 1L)
+                            .otherwise(0L)
+            );
+
+            cq.multiselect(pendingExpr, successExpr, failedExpr, inProgressExpr);
 
             try {
                 Object[] result = entityManager.createQuery(cq).getSingleResult();
                 pendingCount = result[0] != null ? ((Number) result[0]).longValue() : 0L;
                 successCount = result[1] != null ? ((Number) result[1]).longValue() : 0L;
                 failedCount = result[2] != null ? ((Number) result[2]).longValue() : 0L;
+                inProgressCount = result[3] != null ? ((Number) result[3]).longValue() : 0L;
             } catch (Exception e) {
                 log.error("Error computing DLT counts via single query", e);
             }
 
             if (loadDistinct) {
-                distinctMicroservices = dltErrorsRepository.findDistinctMicroservices();
-                distinctTopics = dltErrorsRepository.findDistinctTopics(microservice, microserviceMode);
-                distinctErrorTypes = dltErrorsRepository.findDistinctErrorTypes(microservice, microserviceMode, topic, topicMode);
+                // Determine distinct microservices (exclude microservice filter)
+                Specification<DltErrorEntity> msSpec = buildDltSpecification(
+                        topic, topicMode,
+                        null, null,
+                        status, statusMode,
+                        errorType, errorTypeMode,
+                        search
+                );
+                distinctMicroservices = findDistinctField("microserviceName", msSpec);
+
+                // Determine distinct topics (exclude topic filter)
+                Specification<DltErrorEntity> topicSpec = buildDltSpecification(
+                        null, null,
+                        microservice, microserviceMode,
+                        status, statusMode,
+                        errorType, errorTypeMode,
+                        search
+                );
+                distinctTopics = findDistinctField("topicName", topicSpec);
+
+                // Determine distinct error types (exclude errorType filter)
+                Specification<DltErrorEntity> errorTypeSpec = buildDltSpecification(
+                        topic, topicMode,
+                        microservice, microserviceMode,
+                        status, statusMode,
+                        null, null,
+                        search
+                );
+                distinctErrorTypes = findDistinctField("errorType", errorTypeSpec);
             }
         }
 
@@ -631,6 +671,7 @@ public class MetricsQueryService {
                 .pendingCount(pendingCount)
                 .successCount(successCount)
                 .failedCount(failedCount)
+                .inProgressCount(inProgressCount)
                 .distinctMicroservices(distinctMicroservices)
                 .distinctTopics(distinctTopics)
                 .distinctErrorTypes(distinctErrorTypes)
@@ -737,6 +778,27 @@ public class MetricsQueryService {
             return cb.and(predicates.toArray(new Predicate[0]));
         };
      }
+
+    private List<String> findDistinctField(String fieldName, Specification<DltErrorEntity> spec) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<String> cq = cb.createQuery(String.class);
+        Root<DltErrorEntity> root = cq.from(DltErrorEntity.class);
+
+        cq.select(root.get(fieldName)).distinct(true);
+
+        Predicate specPredicate = spec.toPredicate(root, cq, cb);
+        Predicate notNullPredicate = cb.isNotNull(root.get(fieldName));
+
+        if (specPredicate != null) {
+            cq.where(cb.and(specPredicate, notNullPredicate));
+        } else {
+            cq.where(notNullPredicate);
+        }
+
+        cq.orderBy(cb.asc(root.get(fieldName)));
+
+        return entityManager.createQuery(cq).getResultList();
+    }
 
     public boolean checkHeaderExists(String headerType) {
         if (headerType == null || headerType.trim().isEmpty()) {

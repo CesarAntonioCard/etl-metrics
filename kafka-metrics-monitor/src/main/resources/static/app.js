@@ -144,6 +144,7 @@ let sseKeepAliveExplicit = false;
 let sseInactivityTimeoutId = null;
 let sseDisconnectCountdownTimeoutId = null;
 let currentModalCleanup = null;
+let modalHideTimeoutId = null;
 let sseInactivityCountdownInterval = null;
 let sseConnectionLossCountdownInterval = null;
 let sseConnectionLossTimeoutId = null;
@@ -318,6 +319,10 @@ function restoreSidebarState() {
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
 function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null, batchInfo = null) {
+    if (modalHideTimeoutId) {
+        clearTimeout(modalHideTimeoutId);
+        modalHideTimeoutId = null;
+    }
     if (typeof currentModalCleanup === 'function') {
         currentModalCleanup(false);
     }
@@ -570,8 +575,10 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         function cleanup(result) {
             modal.style.opacity = '0';
             box.style.transform = 'scale(0.92)';
-            setTimeout(() => {
+            if (modalHideTimeoutId) clearTimeout(modalHideTimeoutId);
+            modalHideTimeoutId = setTimeout(() => {
                 modal.style.display = 'none';
+                modalHideTimeoutId = null;
             }, 250);
 
             btnAction.onclick = null;
@@ -631,6 +638,19 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
 // Global Event Control listeners
 function initControlListeners() {
+    const resetFilterModeToInclude = (field) => {
+        const btn = document.getElementById(`btn-mode-dlt-${field}`);
+        if (btn) {
+            btn.textContent = 'INC';
+            btn.classList.remove('mode-exclude');
+            btn.classList.add('mode-include');
+        }
+        if (field === 'ms') dltFilterMsMode = 'INCLUDE';
+        else if (field === 'topic') dltFilterTopicMode = 'INCLUDE';
+        else if (field === 'status') dltFilterStatusMode = 'INCLUDE';
+        else if (field === 'type') dltFilterTypeMode = 'INCLUDE';
+    };
+
     // Sidebar toggle collapsible
     document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
         document.body.classList.toggle('sidebar-collapsed');
@@ -710,6 +730,9 @@ function initControlListeners() {
     }, 300));
     document.getElementById('select-filter-dlt-ms').addEventListener('change', (e) => {
         dltFilterMs = e.target.value;
+        if (dltFilterMs === '') {
+            resetFilterModeToInclude('ms');
+        }
         dltFilterTopic = '';
         dltFilterType = '';
         dltCurrentPage = 1;
@@ -717,17 +740,26 @@ function initControlListeners() {
     });
     document.getElementById('select-filter-dlt-topic').addEventListener('change', (e) => {
         dltFilterTopic = e.target.value;
+        if (dltFilterTopic === '') {
+            resetFilterModeToInclude('topic');
+        }
         dltFilterType = '';
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-status').addEventListener('change', (e) => {
         dltFilterStatus = e.target.value;
+        if (dltFilterStatus === '') {
+            resetFilterModeToInclude('status');
+        }
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-type').addEventListener('change', (e) => {
         dltFilterType = e.target.value;
+        if (dltFilterType === '') {
+            resetFilterModeToInclude('type');
+        }
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
@@ -1402,7 +1434,7 @@ function connectSSE() {
                 clearInterval(sseConnectionLossCountdownInterval);
                 sseConnectionLossCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
+            hideConfirmModalProgrammatically(false, ['Conexión Perdida']);
             disconnectSSE("Monitoreo finalizado. SSE desconectado tras pérdida de conexión con el servidor (timeout de 1 minuto).");
         }, 60000);
 
@@ -1811,7 +1843,11 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
             populateDltDropdownFilters(
                 resData.distinctMicroservices,
                 resData.distinctTopics,
-                resData.distinctErrorTypes
+                resData.distinctErrorTypes,
+                resData.pendingCount,
+                resData.successCount,
+                resData.failedCount,
+                resData.inProgressCount
             );
         }
         
@@ -1949,10 +1985,14 @@ function renderDashboardSummary() {
     checkMetricIncrements();
 }
 
-// Hide the confirmation modal programmatically by triggering its cleanup
-function hideConfirmModalProgrammatically(resolveValue = false) {
+// Hide the confirmation modal programmatically by triggering its cleanup (optionally filtered by modal title)
+function hideConfirmModalProgrammatically(resolveValue = false, onlyForTitles = []) {
     if (typeof currentModalCleanup === 'function') {
-        currentModalCleanup(resolveValue);
+        const titleEl = document.getElementById('confirm-modal-title');
+        const currentTitle = titleEl ? titleEl.textContent : '';
+        if (onlyForTitles.length === 0 || onlyForTitles.includes(currentTitle)) {
+            currentModalCleanup(resolveValue);
+        }
     }
 }
 
@@ -2027,7 +2067,7 @@ function resetSseInactivityTimer() {
     // we can close the modal programmatically by resolving it as true (proseguir)
     if (isShowingInactivityModal) {
         isShowingInactivityModal = false;
-        hideConfirmModalProgrammatically(true);
+        hideConfirmModalProgrammatically(true, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
     }
 
     // Schedule the next inactivity check in 20 seconds only if it hasn't been shown in this launch
@@ -2080,7 +2120,7 @@ function triggerSseInactivityPrompt() {
                 clearInterval(sseInactivityCountdownInterval);
                 sseInactivityCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
+            hideConfirmModalProgrammatically(false, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
             
             const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
             pauseSSE(`Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta) (${finishedRunName}).`);
@@ -2145,7 +2185,7 @@ function triggerSseInactivityPrompt() {
                 clearInterval(sseInactivityCountdownInterval);
                 sseInactivityCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
+            hideConfirmModalProgrammatically(false, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
             pauseSSE("Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta).");
         }, 60000);
 
@@ -2649,10 +2689,11 @@ window.changeTopicsPage = function(page) {
 };
 
 // Fill DLT Filters options from backend lists
-function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics = [], distinctErrorTypes = []) {
+function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics = [], distinctErrorTypes = [], pendingCount = 0, successCount = 0, failedCount = 0, inProgressCount = 0) {
     const selectMs = document.getElementById('select-filter-dlt-ms');
     const selectTopic = document.getElementById('select-filter-dlt-topic');
     const selectType = document.getElementById('select-filter-dlt-type');
+    const selectStatus = document.getElementById('select-filter-dlt-status');
 
     if (!selectMs || !selectTopic || !selectType) return;
 
@@ -2699,6 +2740,25 @@ function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics =
             selectType.innerHTML += `<option value="${short}">${short}</option>`;
         }
     });
+
+    // Render Statuses
+    if (selectStatus) {
+        const statuses = [
+            { value: 'PENDING', label: 'PENDING', count: pendingCount },
+            { value: 'IN_PROGRESS', label: 'IN_PROGRESS', count: inProgressCount },
+            { value: 'SUCCESS', label: 'SUCCESS', count: successCount },
+            { value: 'FAILED', label: 'FAILED', count: failedCount }
+        ];
+
+        let statusHtml = '<option value="">Todos los Estados</option>';
+        statuses.forEach(s => {
+            if (s.count > 0 || dltFilterStatus === s.value) {
+                statusHtml += `<option value="${s.value}" ${dltFilterStatus === s.value ? 'selected' : ''}>${s.label}</option>`;
+            }
+        });
+        selectStatus.innerHTML = statusHtml;
+        selectStatus.value = dltFilterStatus;
+    }
 
     // Sync DOM select values explicitly
     selectMs.value = dltFilterMs;
