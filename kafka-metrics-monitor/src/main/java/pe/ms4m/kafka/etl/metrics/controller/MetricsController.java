@@ -198,9 +198,10 @@ public class MetricsController {
     public ResponseEntity<ApiDtoResponse<ReprocessResult>> reprocessById(
             @PathVariable Long id,
             @RequestParam(name = "targetTopicType", required = false) String targetTopicType,
-            @RequestParam(name = "customHeaderType", required = false) String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
+            @RequestParam(name = "customHeaderType", required = false) String customHeaderType,
+            @RequestBody(required = false) String customPayload) throws JsonProcessingException, ClassNotFoundException {
 
-        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType, customHeaderType);
+        ApiDtoResponse<ReprocessResult> response = dltReprocessService.reprocess(id, targetTopicType, customHeaderType, customPayload);
 
         if (response.isSuccess()) {
             log.warn("DLT ERROR REPROCESSED via API - id: {}", id);

@@ -55,6 +55,10 @@ public class DltReprocessService {
     }
 
     public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType, String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
+        return reprocess(errorDLTId, targetTopicType, customHeaderType, null);
+    }
+
+    public ApiDtoResponse<ReprocessResult> reprocess(Long errorDLTId, String targetTopicType, String customHeaderType, String customPayload) throws JsonProcessingException, ClassNotFoundException {
 
         try {
             // Get entity error
@@ -67,6 +71,12 @@ public class DltReprocessService {
                 String errorMsg = String.format("Error DLT not found in Reprocess, with id: %s", errorDLTId);
                 log.error(errorMsg);
                 return ApiDtoResponse.error(errorMsg, "DLT_NOT_FOUND");
+            }
+
+            if (customPayload != null && !customPayload.trim().isEmpty()) {
+                errorDltEntity.setOriginalValue(customPayload);
+                errorDltEntity = dltErrorsRepository.save(errorDltEntity);
+                log.info("Overrode originalValue with customPayload for DLT ID: {}", errorDLTId);
             }
 
             if ("SUCCESS".equals(errorDltEntity.getLastReprocessResult())) {
@@ -240,24 +250,29 @@ public class DltReprocessService {
                     .build(), "No pending messages found for the specified criteria");
         }
 
-        return reprocessBatch(ids, request.getTargetTopicType(), request.getCustomHeaderType());
+        return reprocessBatch(ids, request.getTargetTopicType(), request.getCustomHeaderType(), request.getCustomPayloads());
     }
 
     public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids) throws JsonProcessingException, ClassNotFoundException {
-        return reprocessBatch(ids, null, null);
+        return reprocessBatch(ids, null, null, null);
     }
 
     public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType) throws JsonProcessingException, ClassNotFoundException {
-        return reprocessBatch(ids, targetTopicType, null);
+        return reprocessBatch(ids, targetTopicType, null, null);
     }
 
     public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType, String customHeaderType) throws JsonProcessingException, ClassNotFoundException {
+        return reprocessBatch(ids, targetTopicType, customHeaderType, null);
+    }
+
+    public ApiDtoResponse<BatchReprocessResult> reprocessBatch(List<Long> ids, String targetTopicType, String customHeaderType, java.util.Map<Long, String> customPayloads) throws JsonProcessingException, ClassNotFoundException {
 
         List<ReprocessResult> successes = new ArrayList<>();
         List<ReprocessError> errors = new ArrayList<>();
 
         for (Long id : ids) {
-            ApiDtoResponse<ReprocessResult> response = reprocess(id, targetTopicType, customHeaderType);
+            String customPayload = (customPayloads != null) ? customPayloads.get(id) : null;
+            ApiDtoResponse<ReprocessResult> response = reprocess(id, targetTopicType, customHeaderType, customPayload);
 
             if (response.isSuccess()) {
                 successes.add(response.getData());

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,12 +8,15 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;600&display=swap"
+        rel="stylesheet">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Vanilla CSS Custom Design -->
     <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
 
     <!-- Sidebar Navigation -->
@@ -68,7 +72,8 @@
         <!-- Top Header -->
         <header class="header">
             <div class="header-title">
-                <button class="btn btn-secondary btn-icon-only" id="btn-toggle-sidebar" style="border: none; background: transparent; padding: 4px;" title="Contraer/Expandir Menú">
+                <button class="btn btn-secondary btn-icon-only" id="btn-toggle-sidebar"
+                    style="border: none; background: transparent; padding: 4px;" title="Contraer/Expandir Menú">
                     <i data-lucide="menu" style="width: 20px; height: 20px; color: var(--text-main);"></i>
                 </button>
                 <h2 id="page-view-title" style="margin-left: 8px;">Resumen Global</h2>
@@ -76,7 +81,8 @@
             <div class="header-controls">
                 <div class="refresh-status">
                     <div class="pulse-indicator"></div>
-                    <span id="txt-status-text" style="font-weight: 700; margin-right: 6px; font-size: 0.8rem; color: var(--success); transition: color 0.3s ease;">SUCCESS</span>
+                    <span id="txt-status-text"
+                        style="font-weight: 700; margin-right: 6px; font-size: 0.8rem; color: var(--success); transition: color 0.3s ease;">SUCCESS</span>
                     <select id="select-status-actions" class="select-status-actions">
                         <option value="" disabled selected>Acciones</option>
                     </select>
@@ -91,7 +97,7 @@
 
             <!-- 1. DASHBOARD VIEW (Redesigned symmetric overview layout) -->
             <div id="view-dashboard" class="view-pane active">
-                
+
                 <!-- Level Selector and Live Status Panel -->
                 <div class="level-selector-container">
                     <div class="level-selector-group">
@@ -103,23 +109,26 @@
                             <select id="select-level-flow" class="select-custom">
                                 <option value="" disabled selected>Seleccione un nivel...</option>
                             </select>
-                            <button id="btn-edit-level" class="btn btn-secondary btn-sm" type="button" title="Editar Nombre del Nivel Seleccionado" style="padding: 8px; border-radius: 8px;">
+                            <button id="btn-edit-level" class="btn btn-secondary btn-sm" type="button"
+                                title="Editar Nombre del Nivel Seleccionado" style="padding: 8px; border-radius: 8px;">
                                 <i data-lucide="edit" style="width: 14px; height: 14px;"></i>
                             </button>
-                            <select id="select-duration-filter" class="select-custom" style="min-width: 150px;" title="Filtro para medición de tiempo real">
+                            <select id="select-duration-filter" class="select-custom" style="min-width: 150px;"
+                                title="Filtro para medición de tiempo real">
                                 <option value="TODOS">Todos los tópicos</option>
                                 <option value="READ">Solo tópicos 'read'</option>
                             </select>
                         </div>
                         <div class="add-level-input-group">
-                            <input type="text" id="input-new-level" placeholder="Escribe nuevo nivel..." class="input-custom" />
+                            <input type="text" id="input-new-level" placeholder="Escribe nuevo nivel..."
+                                class="input-custom" />
                             <button id="btn-add-level" class="btn btn-secondary btn-sm" type="button">
                                 <i data-lucide="plus" style="width: 14px; height: 14px;"></i>
                                 <span>Agregar</span>
                             </button>
                         </div>
                     </div>
-                    
+
                     <div id="selected-level-live-info" class="live-info-panel">
                         <div class="live-info-item">
                             <span class="live-info-label">ESTADO:</span>
@@ -155,10 +164,10 @@
                         </div>
                     </div>
                 </div>
-                
+
                 <!-- Top: Balanced 2x2 Grid (Each card is 50% width / occupies 6 columns) -->
                 <div class="overview-grid">
-                    
+
                     <!-- Card 1: Received Traffic -->
                     <div class="card card-primary overview-card">
                         <div>
@@ -168,13 +177,16 @@
                             </div>
                             <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
                                 <span class="card-value" id="val-total-received">0</span>
-                                <span class="ms-badge" id="lbl-traffic-badge" style="font-size: 0.72rem; padding: 4px 8px; background-color: rgba(59, 130, 246, 0.15); border-color: rgba(59, 130, 246, 0.3); color: var(--primary);">MONITOREANDO</span>
+                                <span class="ms-badge" id="lbl-traffic-badge"
+                                    style="font-size: 0.72rem; padding: 4px 8px; background-color: rgba(59, 130, 246, 0.15); border-color: rgba(59, 130, 246, 0.3); color: var(--primary);">MONITOREANDO</span>
                             </div>
                         </div>
                         <div>
-                            <p class="card-subtext" style="margin-bottom: 10px;">Volumen total de mensajes inyectados por los microservicios en Kafka.</p>
+                            <p class="card-subtext" style="margin-bottom: 10px;">Volumen total de mensajes inyectados
+                                por los microservicios en Kafka.</p>
                             <div class="progress-bar-container">
-                                <div class="progress-bar-fill progress-bar-primary" style="width: 100%; opacity: 0.5;"></div>
+                                <div class="progress-bar-fill progress-bar-primary" style="width: 100%; opacity: 0.5;">
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -184,7 +196,8 @@
                         <div>
                             <div class="card-header">
                                 <span>PROCESAMIENTO EXITOSO (SUCCESS RATE)</span>
-                                <span class="ms-badge badge-pulsing-warning" id="lbl-success-status-badge" style="font-size: 0.65rem; padding: 2px 6px; display: none;">PROCESANDO</span>
+                                <span class="ms-badge badge-pulsing-warning" id="lbl-success-status-badge"
+                                    style="font-size: 0.65rem; padding: 2px 6px; display: none;">PROCESANDO</span>
                                 <i data-lucide="check-circle-2" style="color: var(--success);"></i>
                             </div>
                             <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
@@ -193,9 +206,11 @@
                             </div>
                         </div>
                         <div>
-                            <p class="card-subtext" id="lbl-success-percent" style="margin-bottom: 10px;">0% del tráfico total procesado con éxito.</p>
+                            <p class="card-subtext" id="lbl-success-percent" style="margin-bottom: 10px;">0% del tráfico
+                                total procesado con éxito.</p>
                             <div class="progress-bar-container">
-                                <div class="progress-bar-fill progress-bar-success" id="pb-success-rate" style="width: 0%"></div>
+                                <div class="progress-bar-fill progress-bar-success" id="pb-success-rate"
+                                    style="width: 0%"></div>
                             </div>
                         </div>
                     </div>
@@ -212,9 +227,11 @@
                             </div>
                         </div>
                         <div>
-                            <p class="card-subtext" style="margin-bottom: 10px;">Mensajes recibidos que están pendientes de confirmación en topics.</p>
+                            <p class="card-subtext" style="margin-bottom: 10px;">Mensajes recibidos que están pendientes
+                                de confirmación en topics.</p>
                             <div class="progress-bar-container">
-                                <div class="progress-bar-fill progress-bar-warning" id="pb-pending-rate" style="width: 0%"></div>
+                                <div class="progress-bar-fill progress-bar-warning" id="pb-pending-rate"
+                                    style="width: 0%"></div>
                             </div>
                         </div>
                     </div>
@@ -224,7 +241,8 @@
                         <div>
                             <div class="card-header">
                                 <span>COLA DE ERRORES DLT (DLT STATS)</span>
-                                <span class="ms-badge badge-pulsing-danger" id="lbl-dlt-status-badge" style="font-size: 0.65rem; padding: 2px 6px; display: none;">NUEVO ERROR</span>
+                                <span class="ms-badge badge-pulsing-danger" id="lbl-dlt-status-badge"
+                                    style="font-size: 0.65rem; padding: 2px 6px; display: none;">NUEVO ERROR</span>
                                 <i data-lucide="alert-triangle" style="color: var(--danger);"></i>
                             </div>
                             <div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px;">
@@ -233,12 +251,16 @@
                             </div>
                         </div>
                         <div>
-                            <div style="display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 10px;">
+                            <div
+                                style="display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 10px;">
                                 <span id="lbl-dlt-subtext">Cargando errores DLT...</span>
-                                <span style="color: var(--text-muted);">Histórico: <strong id="lbl-dlt-historic">0</strong> | Topics: <strong id="lbl-dlt-topics">0</strong></span>
+                                <span style="color: var(--text-muted);">Histórico: <strong
+                                        id="lbl-dlt-historic">0</strong> | Topics: <strong
+                                        id="lbl-dlt-topics">0</strong></span>
                             </div>
                             <div class="progress-bar-container">
-                                <div class="progress-bar-fill progress-bar-danger" id="pb-dlt-rate" style="width: 0%"></div>
+                                <div class="progress-bar-fill progress-bar-danger" id="pb-dlt-rate" style="width: 0%">
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -247,7 +269,7 @@
 
                 <!-- Bottom: Health Status Checklist & Live Action Logs (Grid structure) -->
                 <div class="overview-bottom-grid">
-                    
+
                     <!-- Panel: Microservice Health status checklist -->
                     <div class="health-panel">
                         <h3>Salud de Microservicios</h3>
@@ -288,25 +310,41 @@
                                 <div class="search-group-icon">
                                     <i data-lucide="search"></i>
                                 </div>
-                                <input type="text" placeholder="Buscar topic o microservicio..." id="input-search-topics">
+                                <input type="text" placeholder="Buscar topic o microservicio..."
+                                    id="input-search-topics">
                             </div>
-                            <button class="btn btn-secondary btn-sm" id="btn-reset-topics-filters" title="Limpiar búsqueda" style="padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                            <button class="btn btn-secondary btn-sm" id="btn-reset-topics-filters"
+                                title="Limpiar búsqueda"
+                                style="padding: 8px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
                                 <i data-lucide="x" style="width: 14px; height: 14px;"></i> Limpiar
                             </button>
                         </div>
-                        <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-topics-summary">Cargando topics...</span>
+                        <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-topics-summary">Cargando
+                            topics...</span>
                     </div>
                     <div class="table-wrapper">
                         <table>
                             <thead>
                                 <tr>
-                                    <th class="sortable" data-sort-key="topic" style="cursor: pointer; user-select: none;">Tema (Topic) <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="topic"
+                                        style="cursor: pointer; user-select: none;">Tema (Topic) <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th style="user-select: none;">Microservicios Relacionados</th>
-                                    <th class="sortable" data-sort-key="msgReceived" style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="msgSuccess" style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="msgPending" style="cursor: pointer; user-select: none;">Pendientes <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="msgDLQRemaining" style="cursor: pointer; user-select: none;">Errores (DLT) <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="successRate" style="cursor: pointer; user-select: none;">Éxito Rate <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgReceived"
+                                        style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgSuccess"
+                                        style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgPending"
+                                        style="cursor: pointer; user-select: none;">Pendientes <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="msgDLQRemaining"
+                                        style="cursor: pointer; user-select: none;">Errores (DLT) <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="successRate"
+                                        style="cursor: pointer; user-select: none;">Éxito Rate <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
@@ -353,19 +391,22 @@
                                 <input type="text" placeholder="Buscar ID, mensaje, payload..." id="input-search-dlt">
                             </div>
                             <div class="filter-dropdown-wrapper">
-                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-ms" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-ms"
+                                    title="Modo del Filtro: Incluir / Excepto">INC</button>
                                 <select id="select-filter-dlt-ms">
                                     <option value="">Todos los Microservicios</option>
                                 </select>
                             </div>
                             <div class="filter-dropdown-wrapper">
-                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-topic" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-topic"
+                                    title="Modo del Filtro: Incluir / Excepto">INC</button>
                                 <select id="select-filter-dlt-topic">
                                     <option value="">Todos los Topics</option>
                                 </select>
                             </div>
                             <div class="filter-dropdown-wrapper">
-                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-status" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-status"
+                                    title="Modo del Filtro: Incluir / Excepto">INC</button>
                                 <select id="select-filter-dlt-status">
                                     <option value="">Todos los Estados</option>
                                     <option value="PENDING">PENDING</option>
@@ -375,16 +416,21 @@
                                 </select>
                             </div>
                             <div class="filter-dropdown-wrapper">
-                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-type" title="Modo del Filtro: Incluir / Excepto">INC</button>
+                                <button type="button" class="btn-filter-mode mode-include" id="btn-mode-dlt-type"
+                                    title="Modo del Filtro: Incluir / Excepto">INC</button>
                                 <select id="select-filter-dlt-type">
                                     <option value="">Todos los Tipos de Error</option>
                                 </select>
                             </div>
-                            <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-dlt-summary">Cargando errores...</span>
-                            <button class="btn btn-secondary btn-sm" id="btn-reload-dlt-table" title="Recargar tabla de errores" style="padding: 6px 10px; border-radius: 8px;">
+                            <span style="font-size: 0.85rem; color: var(--text-muted);" id="lbl-dlt-summary">Cargando
+                                errores...</span>
+                            <button class="btn btn-secondary btn-sm" id="btn-reload-dlt-table"
+                                title="Recargar tabla de errores" style="padding: 6px 10px; border-radius: 8px;">
                                 <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i>
                             </button>
-                            <button class="btn btn-secondary btn-sm btn-outline-danger" id="btn-reset-dlt-filters" title="Restablecer todos los filtros" style="padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
+                            <button class="btn btn-secondary btn-sm btn-outline-danger" id="btn-reset-dlt-filters"
+                                title="Restablecer todos los filtros"
+                                style="padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; gap: 4px;">
                                 <i data-lucide="filter-x" style="width: 14px; height: 14px;"></i> Restablecer
                             </button>
                         </div>
@@ -392,21 +438,28 @@
                             <!-- Bulk actions -->
                             <div class="dlt-bulk-actions" id="bar-dlt-bulk">
                                 <span class="selected-count-badge" id="lbl-selected-count">0 seleccionados</span>
-                                <button class="btn btn-primary btn-sm" id="btn-reprocess-selected" title="Volver a enviar mensajes seleccionados">
+                                <button class="btn btn-primary btn-sm" id="btn-reprocess-selected"
+                                    title="Volver a enviar mensajes seleccionados">
                                     <i data-lucide="play" style="width: 14px; height: 14px;"></i> Reprocesar
                                 </button>
-                                <button class="btn btn-secondary btn-sm" id="btn-export-json" title="Exportar seleccionados a archivo JSON">
+                                <button class="btn btn-secondary btn-sm" id="btn-export-json"
+                                    title="Exportar seleccionados a archivo JSON">
                                     <i data-lucide="download" style="width: 14px; height: 14px;"></i> JSON
                                 </button>
-                                <button class="btn btn-secondary btn-sm" id="btn-export-csv" title="Exportar seleccionados a archivo CSV">
+                                <button class="btn btn-secondary btn-sm" id="btn-export-csv"
+                                    title="Exportar seleccionados a archivo CSV">
                                     <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> CSV
                                 </button>
                             </div>
-                            <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered" onclick="exportFilteredDltErrors()" title="Exportar todos los errores actuales (según filtros) a CSV">
+                            <button class="btn btn-success btn-sm" id="btn-export-dlt-filtered"
+                                onclick="exportFilteredDltErrors()"
+                                title="Exportar todos los errores actuales (según filtros) a CSV">
                                 <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar CSV
                             </button>
-                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all" title="Reprocesar todos los errores (excepto exitosos)">
-                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar no Exitosos
+                            <button class="btn btn-danger btn-sm" id="btn-reprocess-all"
+                                title="Reprocesar todos los errores (excepto exitosos)">
+                                <i data-lucide="refresh-cw" style="width: 14px; height: 14px;"></i> Reprocesar no
+                                Exitosos
                             </button>
                         </div>
                     </div>
@@ -420,13 +473,13 @@
                                             <span class="checkbox-custom"><i data-lucide="check"></i></span>
                                         </label>
                                     </th>
-                                    <th>ID</th>
-                                    <th>Microservicio</th>
-                                    <th>Tema (Topic)</th>
-                                    <th>ControlSense ID</th>
-                                    <th>Tipo de Error</th>
-                                    <th>Intentos</th>
-                                    <th>Estado</th>
+                                    <th style="width: 90px; padding-left: 0; padding-right: 0;">ID</th>
+                                    <th style="width: 250px; padding-left: 0; padding-right: 0;">Microservicio</th>
+                                    <th style="width: 350px; padding-left: 0; padding-right: 0;">Tema (Topic)</th>
+                                    <th style="width: 110px; padding-left: 0; padding-right: 0;">ControlSense ID</th>
+                                    <th style="width: 350px;">Tipo de Error</th>
+                                    <th style="text-align: center;">Intentos</th>
+                                    <th style="text-align: left;">Estado</th>
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
@@ -443,14 +496,18 @@
             <!-- 5. LEVEL SUMMARY VIEW -->
             <div id="view-level-summary" class="view-pane">
                 <div class="table-card">
-                    <div class="table-controls" style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 1rem; color: white; font-weight: 700;">Historial de Procesamiento por Niveles</span>
+                    <div class="table-controls"
+                        style="display: flex; justify-content: space-between; align-items: center;">
+                        <span style="font-size: 1rem; color: white; font-weight: 700;">Historial de Procesamiento por
+                            Niveles</span>
                         <div class="table-controls-actions" style="display: flex; gap: 8px;">
-                            <button class="btn btn-success btn-sm" id="btn-export-all-levels" onclick="exportAllLevelRuns()" title="Exportar historial de todos los niveles a CSV">
+                            <button class="btn btn-success btn-sm" id="btn-export-all-levels"
+                                onclick="exportAllLevelRuns()" title="Exportar historial de todos los niveles a CSV">
                                 <i data-lucide="download" style="width: 14px; height: 14px; margin-right: 4px;"></i>
                                 <span>Exportar CSV</span>
                             </button>
-                            <button class="btn btn-secondary btn-sm" id="btn-toggle-all-charts" onclick="toggleAllLevelRunCharts()" title="Expandir o contraer todos los gráficos">
+                            <button class="btn btn-secondary btn-sm" id="btn-toggle-all-charts"
+                                onclick="toggleAllLevelRunCharts()" title="Expandir o contraer todos los gráficos">
                                 <i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i>
                                 <span id="lbl-toggle-all-charts">Expandir Gráficos</span>
                             </button>
@@ -464,17 +521,39 @@
                         <table>
                             <thead>
                                 <tr>
-                                    <th class="sortable" data-sort-key="versionName" style="cursor: pointer; user-select: none;">Nivel / Flujo <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="startTime" style="cursor: pointer; user-select: none;">Fecha y Hora de Inicio <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="endTime" style="cursor: pointer; user-select: none;">Hora de Término <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="duration" style="cursor: pointer; user-select: none;">Duración Total <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="realDuration" style="cursor: pointer; user-select: none;">Duración Real <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="topicFilter" style="cursor: pointer; user-select: none;">Filtro de Lectura <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="totalReceived" style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="totalSuccess" style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="totalDlt" style="cursor: pointer; user-select: none;">DLTs <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="lastUpdated" style="cursor: pointer; user-select: none;">Última Actualización <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
-                                    <th class="sortable" data-sort-key="status" style="cursor: pointer; user-select: none;">Estado <span class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="versionName"
+                                        style="cursor: pointer; user-select: none;">Nivel / Flujo <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="startTime"
+                                        style="cursor: pointer; user-select: none;">Fecha y Hora de Inicio <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="endTime"
+                                        style="cursor: pointer; user-select: none;">Hora de Término <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="duration"
+                                        style="cursor: pointer; user-select: none;">Duración Total <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="realDuration"
+                                        style="cursor: pointer; user-select: none;">Duración Real <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="topicFilter"
+                                        style="cursor: pointer; user-select: none;">Filtro de Lectura <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalReceived"
+                                        style="cursor: pointer; user-select: none;">Recibidos <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalSuccess"
+                                        style="cursor: pointer; user-select: none;">Exitosos <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="totalDlt"
+                                        style="cursor: pointer; user-select: none;">DLTs <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="lastUpdated"
+                                        style="cursor: pointer; user-select: none;">Última Actualización <span
+                                            class="sort-icon" style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
+                                    <th class="sortable" data-sort-key="status"
+                                        style="cursor: pointer; user-select: none;">Estado <span class="sort-icon"
+                                            style="font-size: 0.7rem; margin-left: 4px;">⇅</span></th>
                                     <th>Acciones</th>
                                 </tr>
                             </thead>
@@ -500,17 +579,30 @@
                     <i id="confirm-modal-icon" data-lucide="help-circle"></i>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1; min-width: 0;">
-                    <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar Acción</h3>
-                    <p id="confirm-modal-message" style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; overflow-wrap: break-word; word-break: break-word;">¿Estás seguro de que deseas continuar con esta acción?</p>
-                    <input type="text" id="confirm-modal-input" class="input-custom" style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
+                    <h3 id="confirm-modal-title" style="font-size: 1.15rem; font-weight: 700; color: white;">Confirmar
+                        Acción</h3>
+                    <p id="confirm-modal-message"
+                        style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; overflow-wrap: break-word; word-break: break-word;">
+                        ¿Estás seguro de que deseas continuar con esta acción?</p>
+                    <input type="text" id="confirm-modal-input" class="input-custom"
+                        style="display: none; width: 100%; margin-top: 10px;" placeholder="Escriba aquí..." />
                     <!-- Reprocessing topic target selectors (hidden by default) -->
-                    <div id="confirm-modal-reprocess-container" style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
-                        <div id="reprocess-header-type-display" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px; overflow-wrap: break-word; word-break: break-word;">
-                            Cabecera (TypeId): <strong id="reprocess-header-type-val" style="color: var(--primary); word-break: break-all;">N/A</strong>
+                    <div id="confirm-modal-reprocess-container"
+                        style="display: none; flex-direction: column; gap: 10px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <div id="reprocess-header-type-display"
+                            style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 4px; overflow-wrap: break-word; word-break: break-word;">
+                            Cabecera (TypeId): <strong id="reprocess-header-type-val"
+                                style="color: var(--primary); word-break: break-all;">N/A</strong>
                         </div>
-                        <label for="input-reprocess-header-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-top: 4px;">Cabecera a enviar (TypeId):</label>
-                        <input type="text" id="input-reprocess-header-type" class="input-custom" style="width: 100%; margin-bottom: 4px;" placeholder="Ej: pe.ms4m.kafka.etl.metrics.dto.LevelEntity" />
-                        <label for="select-reprocess-topic-type" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de tópico:</label>
+                        <label for="input-reprocess-header-type"
+                            style="font-size: 0.8rem; font-weight: 600; color: var(--text-main); margin-top: 4px;">Cabecera
+                            a enviar (TypeId):</label>
+                        <input type="text" id="input-reprocess-header-type" class="input-custom"
+                            style="width: 100%; margin-bottom: 4px;"
+                            placeholder="Ej: pe.ms4m.kafka.etl.metrics.dto.LevelEntity" />
+                        <label for="select-reprocess-topic-type"
+                            style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de
+                            tópico:</label>
                         <select id="select-reprocess-topic-type" class="select-custom" style="width: 100%;">
                             <option value="" selected>Mantener Original</option>
                             <option value="read">READ</option>
@@ -519,14 +611,22 @@
                             <option value="delete">DELETE</option>
                             <option value="custom">OTRO (Personalizado)</option>
                         </select>
-                        <div id="container-reprocess-custom-topic" style="display: none; flex-direction: column; gap: 4px; margin-top: 8px;">
-                            <label for="input-reprocess-custom-topic" style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Nombre de operación custom:</label>
-                            <input type="text" id="input-reprocess-custom-topic" class="input-custom" style="width: 100%;" placeholder="Ej: cud" />
+                        <div id="container-reprocess-custom-topic"
+                            style="display: none; flex-direction: column; gap: 4px; margin-top: 8px;">
+                            <label for="input-reprocess-custom-topic"
+                                style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Nombre de
+                                operación custom:</label>
+                            <input type="text" id="input-reprocess-custom-topic" class="input-custom"
+                                style="width: 100%;" placeholder="Ej: cud" />
                         </div>
                         <!-- Warning reconfirmation box -->
-                        <div id="reprocess-warning-box" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(245, 158, 11, 0.05); border-left: 3px solid var(--warning); padding: 8px 12px; border-radius: 0 6px 6px 0; margin-top: 4px;">
-                            <span id="reprocess-warning-text" style="font-size: 0.78rem; color: #fde047; line-height: 1.4;">El mensaje será relanzado a un tópico modificado.</span>
-                            <label class="checkbox-container" style="font-size: 0.78rem; color: var(--text-main); margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                        <div id="reprocess-warning-box"
+                            style="display: none; flex-direction: column; gap: 6px; background-color: rgba(245, 158, 11, 0.05); border-left: 3px solid var(--warning); padding: 8px 12px; border-radius: 0 6px 6px 0; margin-top: 4px;">
+                            <span id="reprocess-warning-text"
+                                style="font-size: 0.78rem; color: #fde047; line-height: 1.4;">El mensaje será relanzado
+                                a un tópico modificado.</span>
+                            <label class="checkbox-container"
+                                style="font-size: 0.78rem; color: var(--text-main); margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                                 <input type="checkbox" id="chk-reprocess-reconfirm">
                                 <span class="checkbox-custom"><i data-lucide="check"></i></span>
                                 <span>Reconfirmar envío a este nuevo tópico</span>
@@ -534,19 +634,29 @@
                         </div>
                     </div>
                     <!-- Batch reprocessing info/warnings (hidden by default) -->
-                    <div id="confirm-modal-batch-info" style="display: none; flex-direction: column; gap: 8px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
-                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-main);">
+                    <div id="confirm-modal-batch-info"
+                        style="display: none; flex-direction: column; gap: 8px; margin-top: 12px; border-top: 1px solid var(--border-color); padding-top: 12px;">
+                        <div
+                            style="display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-main);">
                             <span>Mensajes con cabecera (se enviarán):</span>
                             <strong id="batch-send-count" style="color: var(--success);">0</strong>
                         </div>
-                        <div id="batch-no-header-warning" style="display: none; flex-direction: column; gap: 6px; background-color: rgba(239, 68, 68, 0.05); border-left: 3px solid var(--danger); padding: 8px 12px; border-radius: 0 6px 6px 0;">
+                        <div id="batch-no-header-warning"
+                            style="display: none; flex-direction: column; gap: 6px; background-color: rgba(239, 68, 68, 0.05); border-left: 3px solid var(--danger); padding: 8px 12px; border-radius: 0 6px 6px 0;">
                             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                                <span style="font-size: 0.78rem; color: #f87171; font-weight: 600;">Se encontraron <span id="batch-no-header-count">0</span> mensajes sin cabecera (no se enviarán)</span>
-                                <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-no-header-list" style="padding: 2px 6px; font-size: 0.72rem; border-radius: 4px;">Ver lista</button>
+                                <span style="font-size: 0.78rem; color: #f87171; font-weight: 600;">Se encontraron <span
+                                        id="batch-no-header-count">0</span> mensajes sin cabecera (no se
+                                    enviarán)</span>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-no-header-list"
+                                    style="padding: 2px 6px; font-size: 0.72rem; border-radius: 4px;">Ver lista</button>
                             </div>
-                            <div id="batch-no-header-list-container" style="display: none; flex-direction: column; gap: 6px; margin-top: 4px;">
-                                <textarea id="batch-no-header-ids" class="input-custom" style="width: 100%; height: 80px; font-family: 'Fira Code', monospace; font-size: 0.75rem; resize: vertical;" readonly></textarea>
-                                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-no-header-ids" style="align-self: flex-end; padding: 2px 6px; font-size: 0.72rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;">
+                            <div id="batch-no-header-list-container"
+                                style="display: none; flex-direction: column; gap: 6px; margin-top: 4px;">
+                                <textarea id="batch-no-header-ids" class="input-custom"
+                                    style="width: 100%; height: 80px; font-family: 'Fira Code', monospace; font-size: 0.75rem; resize: vertical;"
+                                    readonly></textarea>
+                                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-no-header-ids"
+                                    style="align-self: flex-end; padding: 2px 6px; font-size: 0.72rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;">
                                     <i data-lucide="copy" style="width: 12px; height: 12px;"></i> Copiar IDs
                                 </button>
                             </div>
@@ -555,7 +665,8 @@
                 </div>
             </div>
             <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 8px;">
-                <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel-extra" style="display: none;">Cancelar</button>
+                <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel-extra"
+                    style="display: none;">Cancelar</button>
                 <button class="btn btn-secondary btn-sm" id="btn-confirm-cancel">Cancelar</button>
                 <button class="btn btn-primary btn-sm" id="btn-confirm-action">Confirmar</button>
             </div>
@@ -573,4 +684,5 @@
     <!-- Script logic -->
     <script src="app.js" defer></script>
 </body>
+
 </html>

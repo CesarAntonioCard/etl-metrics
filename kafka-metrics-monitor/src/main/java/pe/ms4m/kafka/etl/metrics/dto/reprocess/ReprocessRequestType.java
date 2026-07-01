@@ -17,4 +17,5 @@ public class ReprocessRequestType {
     private String search;
     private String targetTopicType;
     private String customHeaderType;
+    private java.util.Map<Long, String> customPayloads;
 }

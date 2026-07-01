@@ -3,8 +3,8 @@ if (pathParts[pathParts.length - 1].includes('.')) {
     pathParts.pop();
 }
 const contextPath = pathParts.join('/');
-const API_BASE = window.location.protocol === 'file:' 
-    ? 'http://localhost:8080/etl-metrics/api/metrics' 
+const API_BASE = window.location.protocol === 'file:'
+    ? 'http://localhost:8080/etl-metrics/api/metrics'
     : (contextPath.endsWith('/') ? contextPath + 'api/metrics' : contextPath + '/api/metrics');
 
 
@@ -15,7 +15,7 @@ function throttle(func, limit) {
     let pendingArgs = null;
     let pendingContext = null;
 
-    return function(...args) {
+    return function (...args) {
         if (throttling) {
             pending = true;
             pendingArgs = args;
@@ -46,7 +46,7 @@ function throttle(func, limit) {
 
 
 // Intercept global fetch to show loader overlay only for database reset request
-(function() {
+(function () {
     const originalFetch = window.fetch;
 
     function showGlobalLoader(show, message = 'Cargando datos del servidor...') {
@@ -64,9 +64,9 @@ function throttle(func, limit) {
         }
     }
 
-    window.fetch = async function(...args) {
+    window.fetch = async function (...args) {
         const isReset = args[0] && typeof args[0] === 'string' && args[0].includes('/reset');
-        
+
         if (isReset) {
             showGlobalLoader(true, 'Limpiando datos del servidor...');
         }
@@ -144,6 +144,7 @@ let sseKeepAliveExplicit = false;
 let sseInactivityTimeoutId = null;
 let sseDisconnectCountdownTimeoutId = null;
 let currentModalCleanup = null;
+let modalHideTimeoutId = null;
 let sseInactivityCountdownInterval = null;
 let sseConnectionLossCountdownInterval = null;
 let sseConnectionLossTimeoutId = null;
@@ -166,6 +167,7 @@ let dltBadgeTimeout = null;
 let expandedDltIds = new Set();
 let selectedDltIds = new Set();
 let dltItemsCache = new Map();
+let dltModifiedPayloads = {};
 let actionLogs = [];
 
 // Global DLT console filter states
@@ -318,6 +320,10 @@ function restoreSidebarState() {
 
 // Custom Modal Controller (Promise-based overlay replacing native alert/confirm popups)
 function showConfirmModal(title, message, type = 'info', actionText = null, cancelText = null, showInput = false, inputPlaceholder = 'Escriba aquí...', inputDefaultValue = '', extraCancelText = null, showReprocessOptions = false, originalTopicName = null, headerType = null, batchInfo = null) {
+    if (modalHideTimeoutId) {
+        clearTimeout(modalHideTimeoutId);
+        modalHideTimeoutId = null;
+    }
     if (typeof currentModalCleanup === 'function') {
         currentModalCleanup(false);
     }
@@ -570,8 +576,10 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
         function cleanup(result) {
             modal.style.opacity = '0';
             box.style.transform = 'scale(0.92)';
-            setTimeout(() => {
+            if (modalHideTimeoutId) clearTimeout(modalHideTimeoutId);
+            modalHideTimeoutId = setTimeout(() => {
                 modal.style.display = 'none';
+                modalHideTimeoutId = null;
             }, 250);
 
             btnAction.onclick = null;
@@ -631,6 +639,19 @@ function showConfirmModal(title, message, type = 'info', actionText = null, canc
 
 // Global Event Control listeners
 function initControlListeners() {
+    const resetFilterModeToInclude = (field) => {
+        const btn = document.getElementById(`btn-mode-dlt-${field}`);
+        if (btn) {
+            btn.textContent = 'INC';
+            btn.classList.remove('mode-exclude');
+            btn.classList.add('mode-include');
+        }
+        if (field === 'ms') dltFilterMsMode = 'INCLUDE';
+        else if (field === 'topic') dltFilterTopicMode = 'INCLUDE';
+        else if (field === 'status') dltFilterStatusMode = 'INCLUDE';
+        else if (field === 'type') dltFilterTypeMode = 'INCLUDE';
+    };
+
     // Sidebar toggle collapsible
     document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
         document.body.classList.toggle('sidebar-collapsed');
@@ -710,6 +731,9 @@ function initControlListeners() {
     }, 300));
     document.getElementById('select-filter-dlt-ms').addEventListener('change', (e) => {
         dltFilterMs = e.target.value;
+        if (dltFilterMs === '') {
+            resetFilterModeToInclude('ms');
+        }
         dltFilterTopic = '';
         dltFilterType = '';
         dltCurrentPage = 1;
@@ -717,17 +741,26 @@ function initControlListeners() {
     });
     document.getElementById('select-filter-dlt-topic').addEventListener('change', (e) => {
         dltFilterTopic = e.target.value;
+        if (dltFilterTopic === '') {
+            resetFilterModeToInclude('topic');
+        }
         dltFilterType = '';
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-status').addEventListener('change', (e) => {
         dltFilterStatus = e.target.value;
+        if (dltFilterStatus === '') {
+            resetFilterModeToInclude('status');
+        }
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
     document.getElementById('select-filter-dlt-type').addEventListener('change', (e) => {
         dltFilterType = e.target.value;
+        if (dltFilterType === '') {
+            resetFilterModeToInclude('type');
+        }
         dltCurrentPage = 1;
         fetchDltList(true, true, false);
     });
@@ -739,7 +772,7 @@ function initControlListeners() {
             btn.addEventListener('click', () => {
                 const currentMode = btn.textContent === 'INC' ? 'INCLUDE' : 'EXCLUDE';
                 const newMode = currentMode === 'INCLUDE' ? 'EXCLUDE' : 'INCLUDE';
-                
+
                 // Update button styles and text
                 btn.textContent = newMode === 'INCLUDE' ? 'INC' : 'EXC';
                 if (newMode === 'INCLUDE') {
@@ -749,13 +782,13 @@ function initControlListeners() {
                     btn.classList.remove('mode-include');
                     btn.classList.add('mode-exclude');
                 }
-                
+
                 // Update state variable
                 if (field === 'ms') dltFilterMsMode = newMode;
                 else if (field === 'topic') dltFilterTopicMode = newMode;
                 else if (field === 'status') dltFilterStatusMode = newMode;
                 else if (field === 'type') dltFilterTypeMode = newMode;
-                
+
                 // Refresh list
                 dltCurrentPage = 1;
                 fetchDltList(true, true, false);
@@ -776,21 +809,21 @@ function initControlListeners() {
             dltFilterTopicMode = 'INCLUDE';
             dltFilterStatusMode = 'INCLUDE';
             dltFilterTypeMode = 'INCLUDE';
-            
+
             const searchInput = document.getElementById('input-search-dlt');
             if (searchInput) searchInput.value = '';
-            
+
             ['ms', 'topic', 'status', 'type'].forEach(field => {
                 const select = document.getElementById(`select-filter-dlt-${field}`);
                 if (select) select.value = '';
-                
+
                 const btn = document.getElementById(`btn-mode-dlt-${field}`);
                 if (btn) {
                     btn.textContent = 'INC';
                     btn.className = 'btn-filter-mode mode-include';
                 }
             });
-            
+
             dltCurrentPage = 1;
             fetchDltList(true, true, false);
         });
@@ -852,7 +885,7 @@ function initControlListeners() {
 
         // Recuperar los ítems seleccionados desde el cache
         const selectedItems = ids.map(id => dltItemsCache.get(id)).filter(Boolean);
-        
+
         // Agrupar con y sin cabecera
         const itemsWithHeader = selectedItems.filter(item => item.originalTypeHeaderId && item.originalTypeHeaderId.trim() !== "");
         const itemsWithoutHeader = selectedItems.filter(item => !item.originalTypeHeaderId || !item.originalTypeHeaderId.trim());
@@ -912,7 +945,7 @@ function initControlListeners() {
             if (!response.ok) throw new Error('Status batch API error');
             const res = await response.json();
             const selectedItems = res.data?.items || [];
-            
+
             downloadFile(JSON.stringify(selectedItems, null, 4), 'dlt_errors_export.json', 'application/json');
             showToast('Exportación Exitosa', `Se exportaron ${ids.length} errores DLT a JSON.`, 'success');
             logAction(`Exportados ${ids.length} errores DLT a archivo JSON.`);
@@ -1069,7 +1102,7 @@ function initControlListeners() {
         selectActions.addEventListener('change', (e) => {
             const action = e.target.value;
             if (!action) return;
-            
+
             // Restablecer a vacío para permitir volver a accionar la misma opción consecutivamente
             selectActions.value = '';
 
@@ -1105,7 +1138,7 @@ function setupAutoRefresh() {
 // Initialize SSE connection or Polling fallback
 function initRefreshMechanism() {
     const selectRefresh = document.getElementById('select-refresh-rate');
-    
+
     if (window.location.protocol === 'file:') {
         setupAutoRefresh();
         if (selectRefresh) {
@@ -1150,7 +1183,7 @@ function connectSSE() {
     if (sseInactivityCountdownInterval) clearInterval(sseInactivityCountdownInterval);
     if (sseConnectionLossTimeoutId) clearTimeout(sseConnectionLossTimeoutId);
     if (sseConnectionLossCountdownInterval) clearInterval(sseConnectionLossCountdownInterval);
-    
+
     sseInactivityTimeoutId = null;
     sseDisconnectCountdownTimeoutId = null;
     sseInactivityCountdownInterval = null;
@@ -1172,7 +1205,7 @@ function connectSSE() {
         updateActivityStatus('active');
         updateTrafficBadgeStatus('active');
         resetSseInactivityTimer();
-        
+
         // Sync on reconnect: push active run duration/state to database
         if (activeLevelRun) {
             logAction("Sincronizando ejecución activa con la base de datos tras reconexión...");
@@ -1306,7 +1339,7 @@ function connectSSE() {
         logAction("Métricas del servidor reiniciadas.");
         resetSseInactivityTimer();
         flashActivityStatus();
-        
+
         try {
             const data = JSON.parse(e.data);
             globalMetricsData = data.global || {
@@ -1322,13 +1355,13 @@ function connectSSE() {
             topicsData = data.topics ? (data.topics.topics || []) : [];
             dltData = [];
             dltCurrentPage = 1;
-            
+
             updateActiveLevelRunMetrics();
             renderDashboardSummary();
             renderMicroserviceHealthChecklist();
             renderMicroservicesView();
             renderTopicsTable();
-            
+
             fetchDltList(true, true, false);
         } catch (err) {
             console.error("Error parsing reset SSE data:", err);
@@ -1341,7 +1374,7 @@ function connectSSE() {
 
     sseSource.onerror = (err) => {
         console.warn("SSE Connection lost. Handling connection loss...", err);
-        
+
         // Log connection loss to terminal
         logAction("Conexión con el servidor perdida.");
 
@@ -1380,7 +1413,7 @@ function connectSSE() {
         // Trigger connection loss prompt
         isShowingConnectionLossModal = true;
         let secondsLeft = 60;
-        const getMessageText = (sec) => 
+        const getMessageText = (sec) =>
             `Se ha perdido la conexión con el servidor. ¿Deseas intentar restablecer la conexión o desconectarte? Se desconectará permanentemente en ${sec} segundos si no prosigues.`;
 
         // Start interval for countdown
@@ -1402,7 +1435,7 @@ function connectSSE() {
                 clearInterval(sseConnectionLossCountdownInterval);
                 sseConnectionLossCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
+            hideConfirmModalProgrammatically(false, ['Conexión Perdida']);
             disconnectSSE("Monitoreo finalizado. SSE desconectado tras pérdida de conexión con el servidor (timeout de 1 minuto).");
         }, 60000);
 
@@ -1642,7 +1675,7 @@ function logAction(message) {
 function renderTerminalLogs() {
     const container = document.getElementById('container-terminal-logs');
     if (!container) return;
-    
+
     let htmlContent = '';
     actionLogs.forEach(log => {
         htmlContent += `
@@ -1798,7 +1831,7 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
         if (!response.ok) throw new Error('DLT list API error');
         const json = await response.json();
         const resData = json.data || {};
-        
+
         const totalItems = resData.totalItems || 0;
         const totalPages = resData.totalPages || 0;
         dltTotalItems = totalItems;
@@ -1806,15 +1839,19 @@ async function fetchDltList(loadFilters = false, loadDistinct = false, isRealtim
 
         // Update UI panels related to DLT console
         updateHeaderTimestamp();
-        
+
         if (loadFilters && loadDistinct && resData.distinctMicroservices) {
             populateDltDropdownFilters(
                 resData.distinctMicroservices,
                 resData.distinctTopics,
-                resData.distinctErrorTypes
+                resData.distinctErrorTypes,
+                resData.pendingCount,
+                resData.successCount,
+                resData.failedCount,
+                resData.inProgressCount
             );
         }
-        
+
         if (loadFilters && resData.pendingCount !== -1) {
             renderDltSummaryStats(
                 resData.pendingCount || 0,
@@ -1859,18 +1896,18 @@ async function loadAllData() {
     try {
         const activeTab = document.querySelector('.menu-item.active');
         const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
-        
+
         const promises = [
             fetchGlobalMetrics(),
             fetchTopics()
         ];
-        
+
         if (isDltTabActive) {
             promises.push(fetchDltList(true, true, false));
         } else {
             dltDataStale = true;
         }
-        
+
         await Promise.all(promises);
     } catch (error) {
         console.error('Failed to load full metrics data:', error);
@@ -1891,17 +1928,17 @@ function renderDashboardSummary() {
 
     // Success rate calculation
     const successRate = globalMetricsData.overallSuccessRate || 0;
-    
+
     // Update the new Success Rate badge if it exists
     const badgeEl = document.getElementById('lbl-success-percent-badge');
     if (badgeEl) {
         badgeEl.textContent = `${successRate.toFixed(1)}%`;
     }
-    
+
     // Support legacy circular gauge if present in DOM (for robustness)
     const gaugeTextEl = document.getElementById('gauge-percentage-text');
     if (gaugeTextEl) gaugeTextEl.textContent = `${successRate.toFixed(1)}%`;
-    
+
     const gaugeCircleEl = document.getElementById('gauge-progress-circle');
     if (gaugeCircleEl) {
         const circumference = 238.8;
@@ -1912,16 +1949,16 @@ function renderDashboardSummary() {
     // Card values update
     document.getElementById('val-total-received').textContent = formatNum(globalMetricsData.totalMsgReceived);
     document.getElementById('val-total-success').textContent = formatNum(globalMetricsData.totalMsgSuccessfully);
-    
+
     const valSuccessRateEl = document.getElementById('val-success-rate');
     if (valSuccessRateEl) valSuccessRateEl.textContent = `${successRate.toFixed(2)}%`;
-    
+
     document.getElementById('lbl-success-percent').textContent = `${successRate.toFixed(2)}% del tráfico total procesado con éxito.`;
     document.getElementById('pb-success-rate').style.width = `${successRate}%`;
 
     const pendingVal = globalMetricsData.totalMsgPendingProcessing || 0;
     document.getElementById('val-total-pending').textContent = formatNum(pendingVal);
-    
+
     const totalRec = globalMetricsData.totalMsgReceived || 1;
     const pendingPercent = Math.min((pendingVal * 100) / totalRec, 100);
     document.getElementById('pb-pending-rate').style.width = `${pendingPercent}%`;
@@ -1934,7 +1971,7 @@ function renderDashboardSummary() {
     document.getElementById('val-dlt-reprocessed').textContent = `${formatNum(dltReprocessed)} rep.`;
     document.getElementById('lbl-dlt-historic').textContent = formatNum(dltTotal);
     document.getElementById('lbl-dlt-topics').textContent = globalMetricsData.totalTopicsDLQ;
-    
+
     if (dltRemaining > 0) {
         document.getElementById('lbl-dlt-subtext').textContent = `${dltRemaining} errores DLT restantes.`;
         document.getElementById('lbl-dlt-subtext').style.color = 'var(--danger)';
@@ -1949,10 +1986,14 @@ function renderDashboardSummary() {
     checkMetricIncrements();
 }
 
-// Hide the confirmation modal programmatically by triggering its cleanup
-function hideConfirmModalProgrammatically(resolveValue = false) {
+// Hide the confirmation modal programmatically by triggering its cleanup (optionally filtered by modal title)
+function hideConfirmModalProgrammatically(resolveValue = false, onlyForTitles = []) {
     if (typeof currentModalCleanup === 'function') {
-        currentModalCleanup(resolveValue);
+        const titleEl = document.getElementById('confirm-modal-title');
+        const currentTitle = titleEl ? titleEl.textContent : '';
+        if (onlyForTitles.length === 0 || onlyForTitles.includes(currentTitle)) {
+            currentModalCleanup(resolveValue);
+        }
     }
 }
 
@@ -1963,12 +2004,12 @@ function disconnectSSE(logMessage) {
         sseSource.close();
         sseSource = null;
     }
-    
+
     // Stop any active level run when disconnected
     if (activeLevelRun) {
         stopActiveLevelRun('DESCONECTADO');
     }
-    
+
     // Clear all inactivity and countdown timers
     if (sseInactivityTimeoutId) {
         clearTimeout(sseInactivityTimeoutId);
@@ -2001,7 +2042,7 @@ function disconnectSSE(logMessage) {
     if (logMessage) {
         logAction(logMessage);
     }
-    
+
     updateActivityStatus('disconnected');
     updateTrafficBadgeStatus('disconnected');
 }
@@ -2027,7 +2068,7 @@ function resetSseInactivityTimer() {
     // we can close the modal programmatically by resolving it as true (proseguir)
     if (isShowingInactivityModal) {
         isShowingInactivityModal = false;
-        hideConfirmModalProgrammatically(true);
+        hideConfirmModalProgrammatically(true, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
     }
 
     // Schedule the next inactivity check in 20 seconds only if it hasn't been shown in this launch
@@ -2055,12 +2096,12 @@ function triggerSseInactivityPrompt() {
     inactivityPromptShownThisLaunch = true;
     logAction("Inactividad de SSE detectada: no se recibieron eventos en 20 segundos.");
     isShowingInactivityModal = true;
-    
+
     let secondsLeft = 60;
-    
+
     // Check if we are processing a level block
     if (activeLevelRun) {
-        const getMessageText = (sec) => 
+        const getMessageText = (sec) =>
             `El sistema no ha detectado eventos en los últimos 20 segundos. ¿Ya terminó de procesar el bloque del nivel seleccionado (${activeLevelRun.versionName})? Se desconectará automáticamente en ${sec} segundos si no responde.`;
 
         sseInactivityCountdownInterval = setInterval(() => {
@@ -2080,11 +2121,11 @@ function triggerSseInactivityPrompt() {
                 clearInterval(sseInactivityCountdownInterval);
                 sseInactivityCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
-            
+            hideConfirmModalProgrammatically(false, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
+
             const finishedRunName = activeLevelRun ? activeLevelRun.versionName : '';
             pauseSSE(`Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta) (${finishedRunName}).`);
-            
+
             // Redirigir a pestaña de resumen
             const summaryTab = document.getElementById('menu-item-level-summary');
             if (summaryTab) summaryTab.click();
@@ -2113,7 +2154,7 @@ function triggerSseInactivityPrompt() {
                 logAction(`Respuesta de inactividad: Sí, ver resumen (Monitoreo terminado como completado para ${finishedRunName}).`);
                 stopActiveLevelRun('COMPLETADO');
                 disconnectSSE(`Monitoreo finalizado por usuario. SSE desconectado (${finishedRunName}).`);
-                
+
                 // Redirigir a pestaña de resumen
                 const summaryTab = document.getElementById('menu-item-level-summary');
                 if (summaryTab) summaryTab.click();
@@ -2125,7 +2166,7 @@ function triggerSseInactivityPrompt() {
         });
     } else {
         // Fallback to original non-level prompt
-        const getMessageText = (sec) => 
+        const getMessageText = (sec) =>
             `El sistema no ha recibido eventos en 20 segundos. ¿Deseas mantener la conexión activa o desconectarla? Se desconectará automáticamente en ${sec} segundos si no prosigues.`;
 
         sseInactivityCountdownInterval = setInterval(() => {
@@ -2145,7 +2186,7 @@ function triggerSseInactivityPrompt() {
                 clearInterval(sseInactivityCountdownInterval);
                 sseInactivityCountdownInterval = null;
             }
-            hideConfirmModalProgrammatically(false);
+            hideConfirmModalProgrammatically(false, ['Monitoreo Inactivo', 'Procesamiento Inactivo']);
             pauseSSE("Monitoreo pausado automáticamente por inactividad persistente (1 minuto sin respuesta).");
         }, 60000);
 
@@ -2184,7 +2225,7 @@ function sortMicroservices(microservices) {
     return [...microservices].sort((a, b) => {
         const aRemaining = a.msgDLQRemaining || 0;
         const bRemaining = b.msgDLQRemaining || 0;
-        
+
         const aProcessing = (isActiveRun && a.msgPending > 0) || !!a.reprocessing;
         const bProcessing = (isActiveRun && b.msgPending > 0) || !!b.reprocessing;
 
@@ -2230,11 +2271,11 @@ function renderMicroserviceHealthChecklist() {
     const isActiveRun = activeLevelRun && activeLevelRun.status === 'PROCESANDO';
     sortedMs.forEach(ms => {
         const remaining = ms.msgDLQRemaining || 0;
-        
+
         let dotClass = 'health-dot-green';
         let statusText = 'HEALTHY';
         let statusColor = 'var(--success)';
-        
+
         const offset = (globalMetricsData && globalMetricsData.timestamp) ? (globalMetricsData.timestamp - Date.now()) : 0;
         const isRecent = ms.lastMessageTimestamp && ((Date.now() + offset) - ms.lastMessageTimestamp <= 5000);
         const isProcessing = (isActiveRun && (ms.msgPending > 0 || isRecent)) || !!ms.reprocessing;
@@ -2297,7 +2338,7 @@ function renderMicroservicesView() {
 
         let cpuIconClass = '';
         let cpuIconColor = isHealthy ? 'var(--success)' : 'var(--danger)';
-        
+
         let statusBadgeText = isHealthy ? 'SALUDABLE' : 'ALERTA DLT';
         let statusBadgeClass = isHealthy ? '' : 'ms-badge-danger';
 
@@ -2406,10 +2447,10 @@ function renderTopicsTable() {
     tbody.innerHTML = '';
 
     const query = document.getElementById('input-search-topics').value.toLowerCase().trim();
-    
+
     const filteredTopics = topicsData.filter(topic => {
-        return topic.topic.toLowerCase().includes(query) || 
-               (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
+        return topic.topic.toLowerCase().includes(query) ||
+            (topic.microservices && topic.microservices.some(ms => ms.toLowerCase().includes(query)));
     });
 
     // Update sort headers indicators in HTML
@@ -2439,7 +2480,7 @@ function renderTopicsTable() {
 
     const totalItems = filteredTopics.length;
     const totalPages = Math.ceil(totalItems / topicsPageSize);
-    
+
     // Ensure current page is valid
     if (topicsCurrentPage > totalPages && totalPages > 0) {
         topicsCurrentPage = totalPages;
@@ -2545,7 +2586,7 @@ function renderTopicsPagination(totalItems) {
     }
 
     const totalPages = Math.ceil(totalItems / topicsPageSize);
-    
+
     // Ensure current page is valid
     if (topicsCurrentPage > totalPages) {
         topicsCurrentPage = totalPages;
@@ -2643,16 +2684,17 @@ function renderTopicsPagination(totalItems) {
 }
 
 // Global callback for changing pagination page in Topics
-window.changeTopicsPage = function(page) {
+window.changeTopicsPage = function (page) {
     topicsCurrentPage = page;
     renderTopicsTable();
 };
 
 // Fill DLT Filters options from backend lists
-function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics = [], distinctErrorTypes = []) {
+function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics = [], distinctErrorTypes = [], pendingCount = 0, successCount = 0, failedCount = 0, inProgressCount = 0) {
     const selectMs = document.getElementById('select-filter-dlt-ms');
     const selectTopic = document.getElementById('select-filter-dlt-topic');
     const selectType = document.getElementById('select-filter-dlt-type');
+    const selectStatus = document.getElementById('select-filter-dlt-status');
 
     if (!selectMs || !selectTopic || !selectType) return;
 
@@ -2699,6 +2741,25 @@ function populateDltDropdownFilters(distinctMicroservices = [], distinctTopics =
             selectType.innerHTML += `<option value="${short}">${short}</option>`;
         }
     });
+
+    // Render Statuses
+    if (selectStatus) {
+        const statuses = [
+            { value: 'PENDING', label: 'PENDING', count: pendingCount },
+            { value: 'IN_PROGRESS', label: 'IN_PROGRESS', count: inProgressCount },
+            { value: 'SUCCESS', label: 'SUCCESS', count: successCount },
+            { value: 'FAILED', label: 'FAILED', count: failedCount }
+        ];
+
+        let statusHtml = '<option value="">Todos los Estados</option>';
+        statuses.forEach(s => {
+            if (s.count > 0 || dltFilterStatus === s.value) {
+                statusHtml += `<option value="${s.value}" ${dltFilterStatus === s.value ? 'selected' : ''}>${s.label}</option>`;
+            }
+        });
+        selectStatus.innerHTML = statusHtml;
+        selectStatus.value = dltFilterStatus;
+    }
 
     // Sync DOM select values explicitly
     selectMs.value = dltFilterMs;
@@ -2771,7 +2832,7 @@ function renderDltTable(totalItems, totalPages) {
 
         let statusClass = 'badge-status-pending';
         let statusText = 'PENDING';
-        
+
         if (dlt.reprocessedSuccessfully) {
             statusClass = 'badge-status-success';
             statusText = 'SUCCESS';
@@ -2797,24 +2858,24 @@ function renderDltTable(totalItems, totalPages) {
                     <span class="checkbox-custom"><i data-lucide="check"></i></span>
                 </label>
             </td>
-            <td><strong style="color: var(--primary)">#${dlt.dltId}</strong></td>
-            <td>${dlt.microservice || 'N/A'}</td>
-            <td>${dlt.topic}</td>
-            <td><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.controlSenseId || 'N/A'}</code></td>
+            <td style="padding-left: 0; padding-right: 0;"><strong style="color: var(--primary)">#${dlt.dltId}</strong></td>
+            <td style="padding-left: 0; padding-right: 0;">${dlt.microservice || 'N/A'}</td>
+            <td style="padding-left: 0; padding-right: 0;">${dlt.topic}</td>
+            <td style="text-align: center;padding-left: 0; padding-right: 0;"><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.controlSenseId || 'N/A'}</code></td>
             <td>
-                <span style="color: #fda4af; background: rgba(225, 29, 72, 0.1); border: 1px solid rgba(225, 29, 72, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 500;">
+                <span style="color: #fda4af; background: rgba(225, 29, 72, 0.1); border: 1px solid rgba(225, 29, 72, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 500; display: inline-block; max-width: 100%; word-break: break-all; overflow-wrap: anywhere; white-space: normal;">
                     ${shortenErrorType(dlt.errorType)}
                 </span>
             </td>
             <td style="text-align: center; font-weight: 700;">
                 ${dlt.reprocessCount} ${retryWarning}
             </td>
-            <td>
+            <td style="padding-left: 0; padding-right: 0;">
                 <span class="badge-status ${statusClass}">
                     ${statusText}
                 </span>
             </td>
-            <td>
+            <td style="padding-left: 0; padding-right: 0;">
                 <div class="btn-action-group">
                     <button class="btn btn-secondary btn-sm btn-icon-only" onclick="toggleDltRowDetails(${dlt.dltId})" title="Inspeccionar">
                         <i data-lucide="info" style="width: 14px; height: 14px;"></i>
@@ -2852,7 +2913,7 @@ function renderDltPagination(totalItems) {
     }
 
     const totalPages = Math.ceil(totalItems / dltPageSize);
-    
+
     // Ensure current page is valid
     if (dltCurrentPage > totalPages) {
         dltCurrentPage = totalPages;
@@ -2950,13 +3011,13 @@ function renderDltPagination(totalItems) {
 }
 
 // Global callback for changing pagination page
-window.changeDltPage = function(page) {
+window.changeDltPage = function (page) {
     dltCurrentPage = page;
     fetchDltList(false, false, false);
 };
 
 // Toggle checkbox selection state
-window.toggleDltSelection = function(chkElement, dltId) {
+window.toggleDltSelection = function (chkElement, dltId) {
     if (chkElement.checked) {
         selectedDltIds.add(dltId);
     } else {
@@ -2981,7 +3042,7 @@ function updateDltBulkBar() {
 }
 
 // Toggle detail expansion row
-window.toggleDltRowDetails = function(dltId) {
+window.toggleDltRowDetails = function (dltId) {
     const masterRow = document.getElementById(`dlt-row-${dltId}`);
     let detailsRow = document.getElementById(`dlt-details-row-${dltId}`);
 
@@ -3011,7 +3072,7 @@ function renderDetailsRow(dltId, masterRowElement) {
     try {
         const parsed = JSON.parse(dlt.originalValue);
         formattedPayload = JSON.stringify(parsed, null, 4);
-    } catch(e) {}
+    } catch (e) { }
 
     detailsRow.innerHTML = `
         <td colspan="9">
@@ -3036,13 +3097,20 @@ function renderDetailsRow(dltId, masterRowElement) {
                         ${dlt.errorMessage}
                     </div>
                 </div>
-                <div class="detail-block" style="position: relative;">
-                    <label>Payload Original (JSON/Mensaje)</label>
-                    <div class="payload-container">
-                        <button class="btn-copy" onclick="copyTextToClipboard(this, \`${dlt.originalValue.replace(/`/g, '\\`').replace(/\$/g, '\\$')}\`)" title="Copiar Payload">
-                            <i data-lucide="copy" style="width: 14px; height: 14px;"></i>
-                        </button>
-                        <pre><code>${escapeHtml(formattedPayload)}</code></pre>
+                <div class="detail-block" style="position: relative; box-sizing: border-box; width: 100%;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <label style="margin: 0;">Payload Original (JSON/Mensaje) - <span style="color: var(--primary);">Modificable para Reprocesar</span></label>
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;" onclick="copyTextToClipboard(this, document.getElementById('textarea-payload-${dltId}').value)" title="Copiar Payload">
+                                <i data-lucide="copy" style="width: 12px; height: 12px;"></i> Copiar
+                            </button>
+                            <button class="btn btn-primary btn-sm" style="padding: 4px 8px; font-size: 0.75rem; border-radius: 4px; display: flex; align-items: center; gap: 4px;" onclick="saveDltModifiedPayload(${dltId}, this)" ${dlt.reprocessedSuccessfully ? 'disabled' : ''}>
+                                <i data-lucide="save" style="width: 12px; height: 12px;"></i> Guardar
+                            </button>
+                        </div>
+                    </div>
+                    <div class="payload-container" style="box-sizing: border-box; width: 100%; padding: 0; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden;">
+                        <textarea id="textarea-payload-${dltId}" class="payload-editor-textarea" style="box-sizing: border-box; width: 100%; height: 250px; background: rgba(0, 0, 0, 0.25); color: #f1f5f9; font-family: 'Consolas', 'Courier New', monospace; font-size: 0.85rem; padding: 12px; border: none; outline: none; resize: vertical; line-height: 1.5; tab-size: 4;" spellcheck="false">${escapeHtml(formattedPayload)}</textarea>
                     </div>
                 </div>
             </div>
@@ -3053,7 +3121,7 @@ function renderDetailsRow(dltId, masterRowElement) {
 }
 
 // Navigation filter wrappers
-window.filterDltByMs = function(msName) {
+window.filterDltByMs = function (msName) {
     dltFilterMs = msName;
     dltFilterTopic = '';
     dltFilterStatus = '';
@@ -3065,7 +3133,7 @@ window.filterDltByMs = function(msName) {
     fetchDltList(true, true, false);
 };
 
-window.filterDltByTopic = function(topicName, msName = '') {
+window.filterDltByTopic = function (topicName, msName = '') {
     dltFilterMs = msName;
     dltFilterTopic = topicName;
     dltFilterStatus = '';
@@ -3078,7 +3146,7 @@ window.filterDltByTopic = function(topicName, msName = '') {
 };
 
 // Individual reprocess call
-window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHeaderId, btn) {
+window.triggerReprocessSingle = async function (dltId, topicName, originalTypeHeaderId, btn) {
     const confirmed = await showConfirmModal(
         'Reprocesar Registro',
         `¿Estás seguro de que deseas reprogramar el reprocesamiento para el error DLT <strong>#${dltId}</strong>?`,
@@ -3090,7 +3158,7 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
     toggleButtonLoading(btn, true);
     showToast('Enviando Reprocesamiento', `Procesando DLT error #${dltId}...`, 'info');
     logAction(`Enviando reprocesar DLT individual #${dltId}...`);
-    
+
     const startTime = Date.now();
     const params = [];
     if (confirmed.targetTopicType) {
@@ -3101,7 +3169,13 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
     }
     const queryString = params.length > 0 ? `?${params.join('&')}` : '';
     const url = `${API_BASE}/dlt/reprocess/${dltId}${queryString}`;
-    fetch(url, { method: 'POST' })
+    const fetchOptions = { method: 'POST' };
+    const customPayload = dltModifiedPayloads[dltId];
+    if (customPayload) {
+        fetchOptions.headers = { 'Content-Type': 'text/plain' };
+        fetchOptions.body = customPayload;
+    }
+    fetch(url, fetchOptions)
         .then(res => res.json())
         .then(response => {
             const elapsed = Date.now() - startTime;
@@ -3109,6 +3183,7 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
             setTimeout(() => {
                 toggleButtonLoading(btn, false);
                 if (response.success) {
+                    delete dltModifiedPayloads[dltId];
                     showToast('Reproceso Iniciado', `Se ha solicitado el reprocesamiento del DLT #${dltId}.`, 'success');
                     logAction(`Solicitud de reproceso enviada para DLT #${dltId}.`);
                 } else {
@@ -3142,7 +3217,49 @@ window.triggerReprocessSingle = async function(dltId, topicName, originalTypeHea
         });
 };
 
-window.triggerReprocessMS = async function(msName, btn) {
+window.saveDltModifiedPayload = async function (dltId, btn) {
+    const textarea = document.getElementById(`textarea-payload-${dltId}`);
+    if (!textarea) return;
+    const modifiedPayload = textarea.value.trim();
+
+    if (!modifiedPayload) {
+        showToast('Payload Requerido', 'El payload no puede estar vacío.', 'warning');
+        return;
+    }
+
+    try {
+        JSON.parse(modifiedPayload);
+    } catch (e) {
+        const confirmed = await showConfirmModal(
+            'JSON Inválido',
+            'El contenido ingresado no es un JSON válido. ¿Estás seguro de que deseas guardar el mensaje con este formato?',
+            'warning',
+            'Guardar de todos modos',
+            'Cancelar'
+        );
+        if (!confirmed) return;
+    }
+
+    const confirmedSave = await showConfirmModal(
+        'Guardar Modificación',
+        `¿Estás seguro de que deseas guardar los cambios en el payload para el error DLT <strong>#${dltId}</strong> en memoria? Se utilizará la próxima vez que reproceses este registro.`,
+        'warning',
+        'Guardar',
+        'Cancelar'
+    );
+    if (!confirmedSave) return;
+
+    toggleButtonLoading(btn, true);
+
+    setTimeout(() => {
+        dltModifiedPayloads[dltId] = modifiedPayload;
+        toggleButtonLoading(btn, false);
+        showToast('Guardado Exitoso', 'El payload modificado ha sido guardado temporalmente en memoria.', 'success');
+        logAction(`Payload modificado guardado en memoria para DLT #${dltId}.`);
+    }, 300);
+};
+
+window.triggerReprocessMS = async function (msName, btn) {
     toggleButtonLoading(btn, true, 'Analizando...');
     try {
         const params = new URLSearchParams({
@@ -3219,7 +3336,7 @@ window.triggerReprocessMS = async function(msName, btn) {
     }
 };
 
-window.triggerReprocessTopic = async function(topicName, btn) {
+window.triggerReprocessTopic = async function (topicName, btn) {
     toggleButtonLoading(btn, true, 'Analizando...');
     try {
         const params = new URLSearchParams({
@@ -3300,51 +3417,64 @@ function reprocessBatch(requestPayload, btn) {
     toggleButtonLoading(btn, true);
     showToast('Enviando Solicitud', `Iniciando reprocesamiento de tipo: ${requestPayload.type}...`, 'info');
     logAction(`Iniciando lote de reproceso - Tipo: ${requestPayload.type} ${requestPayload.name || ''}`);
-    
+
+    // Map all modified payloads currently stored in memory matching the batch
+    requestPayload.customPayloads = {};
+    for (const dltId in dltModifiedPayloads) {
+        requestPayload.customPayloads[dltId] = dltModifiedPayloads[dltId];
+    }
+
     const startTime = Date.now();
     fetch(`${API_BASE}/dlt/reprocess/batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestPayload)
     })
-    .then(res => res.json())
-    .then(response => {
-        const elapsed = Date.now() - startTime;
-        const delay = Math.max(0, 400 - elapsed);
-        setTimeout(() => {
-            toggleButtonLoading(btn, false);
-            if (response.success && response.data) {
-                const result = response.data;
-                const toastTitle = requestPayload.type === 'MICROSERVICE' ? 'Lote enviado con éxito a reprocesar' : 'Lote Completado';
-                showToast(toastTitle, `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
-                logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
-                
-                if (requestPayload.type === 'IDS') {
-                    selectedDltIds.clear();
+        .then(res => res.json())
+        .then(response => {
+            const elapsed = Date.now() - startTime;
+            const delay = Math.max(0, 400 - elapsed);
+            setTimeout(() => {
+                toggleButtonLoading(btn, false);
+                if (response.success && response.data) {
+                    const result = response.data;
+                    const toastTitle = requestPayload.type === 'MICROSERVICE' ? 'Lote enviado con éxito a reprocesar' : 'Lote Completado';
+                    showToast(toastTitle, `Total: ${result.total} | Éxito: ${result.successCount} | Fallidos: ${result.failedCount}`, 'success');
+                    logAction(`Lote completado. Éxitos: ${result.successCount}, Fallidos: ${result.failedCount} de un total de ${result.total}.`);
+
+                    // Clean successfully reprocessed items from custom payload cache
+                    if (result.successes) {
+                        result.successes.forEach(s => {
+                            delete dltModifiedPayloads[s.dltId];
+                        });
+                    }
+
+                    if (requestPayload.type === 'IDS') {
+                        selectedDltIds.clear();
+                    }
+                } else {
+                    showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
                 }
-            } else {
-                showToast('Fallo', response.message || 'Error al ejecutar reprocesamiento en lote', 'error');
-            }
-            // Don't wait for SSE, refresh instantly to reflect locally
-            const activeTab = document.querySelector('.menu-item.active');
-            const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
-            fetchGlobalMetrics();
-            fetchTopics();
-            if (isDltTabActive) {
-                fetchDltList(true, false, false, true); // silent = true
-            } else {
-                dltDataStale = true;
-            }
-        }, delay);
-    })
-    .catch(err => {
-        const elapsed = Date.now() - startTime;
-        const delay = Math.max(0, 400 - elapsed);
-        setTimeout(() => {
-            toggleButtonLoading(btn, false);
-            showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
-        }, delay);
-    });
+                // Don't wait for SSE, refresh instantly to reflect locally
+                const activeTab = document.querySelector('.menu-item.active');
+                const isDltTabActive = activeTab && activeTab.getAttribute('data-target') === 'view-dlt';
+                fetchGlobalMetrics();
+                fetchTopics();
+                if (isDltTabActive) {
+                    fetchDltList(true, false, false, true); // silent = true
+                } else {
+                    dltDataStale = true;
+                }
+            }, delay);
+        })
+        .catch(err => {
+            const elapsed = Date.now() - startTime;
+            const delay = Math.max(0, 400 - elapsed);
+            setTimeout(() => {
+                toggleButtonLoading(btn, false);
+                showToast('Error de Conexión', 'No se pudo comunicar con la API de reprocesamiento en lote.', 'error');
+            }, delay);
+        });
 }
 
 // File download helper
@@ -3438,13 +3568,13 @@ async function performExport(exportFn, typeName) {
 }
 
 // Copy text clipboard helper
-window.copyTextToClipboard = function(btnElement, text) {
+window.copyTextToClipboard = function (btnElement, text) {
     navigator.clipboard.writeText(text).then(() => {
         const prevHtml = btnElement.innerHTML;
         btnElement.innerHTML = '<i data-lucide="check" style="width: 14px; height: 14px; color: var(--success);"></i>';
         if (window.lucide) lucide.createIcons();
         showToast('Copiado', 'Payload copiado al portapapeles.', 'info');
-        
+
         setTimeout(() => {
             btnElement.innerHTML = prevHtml;
             if (window.lucide) lucide.createIcons();
@@ -3476,7 +3606,7 @@ function formatDatetime(dtString) {
         const date = parseDate(dtString);
         if (!date || isNaN(date.getTime())) return dtString;
         return date.toLocaleString();
-    } catch(e) {
+    } catch (e) {
         return dtString;
     }
 }
@@ -3501,7 +3631,7 @@ function escapeHtml(text) {
 // Debounce helper to limit function execution rate
 function debounce(func, wait) {
     let timeout;
-    return function(...args) {
+    return function (...args) {
         clearTimeout(timeout);
         timeout = setTimeout(() => func.apply(this, args), wait);
     };
@@ -3667,14 +3797,14 @@ function initLevelFlowControls() {
                 clearLevelRunsLocalStorage();
                 const sidebarTab = document.getElementById('menu-item-level-summary-container');
                 if (sidebarTab) sidebarTab.style.display = 'none';
-                
+
                 // If we are currently viewing this tab, go back to dashboard
                 const activeTab = document.querySelector('.menu-item.active');
                 if (activeTab && activeTab.getAttribute('data-target') === 'view-level-summary') {
                     const dashboardMenuItem = document.querySelector('.menu-item[data-target="view-dashboard"]');
                     if (dashboardMenuItem) dashboardMenuItem.click();
                 }
-                
+
                 renderLevelSummaryTable();
                 showToast('Historial Limpiado', 'Se ha eliminado el historial por niveles.', 'success');
             }
@@ -3715,7 +3845,7 @@ function startActiveLevelTimer() {
                 lastLevelTimerTick += deltaSecs * 1000;
                 activeLevelRun.lastUpdated = new Date().toISOString();
                 const elapsed = activeLevelRun.duration;
-                
+
                 // Update live panel
                 const durationEl = document.getElementById('txt-live-duration');
                 if (durationEl) {
@@ -3761,7 +3891,7 @@ function startActiveLevelTimer() {
 
                 // Sync with localStorage periodically
                 localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
-                
+
                 // Sync specific run duration to LocalStorage to prevent reload loss
                 localStorage.setItem(`run_duration_${activeLevelRun.id}`, activeLevelRun.duration);
 
@@ -3852,7 +3982,7 @@ function triggerLevelSelectionConfirmation(levelName) {
         });
     } else {
         let confirmMessage = `Está a punto de iniciar una emisión de datos con el nivel seleccionado: "${levelName}". ¿Está de acuerdo y seguro de hacerlo?`;
-        
+
         const hasExistingData = globalMetricsData && (
             (globalMetricsData.totalMsgReceived || 0) > 0 ||
             (globalMetricsData.totalMsgSuccessfully || 0) > 0 ||
@@ -3880,7 +4010,7 @@ function triggerLevelSelectionConfirmation(levelName) {
     }
 }
 
-function startLevelEmission(levelName) {
+async function startLevelEmission(levelName) {
     logAction(`Iniciando emisión de datos para ${levelName}...`);
 
     // If there is an active level run already, stop it first as PAUSADO instead of DESCONECTADO
@@ -3892,9 +4022,28 @@ function startLevelEmission(levelName) {
         stopActiveLevelRun('PAUSADO');
     }
 
-    // Calculate version name
-    const pastRuns = levelRuns.filter(r => r.level === levelName);
-    const versionName = pastRuns.length === 0 ? levelName : `${levelName} (Versión ${pastRuns.length + 1})`;
+    // Calculate version name based on all runs sharing the same base level name
+    const baseLevelName = levelName.replace(/\s\(Versión\s\d+\)$/i, '');
+    const pastRuns = levelRuns.filter(r => r.level.replace(/\s\(Versión\s\d+\)$/i, '') === baseLevelName);
+    const versionName = pastRuns.length === 0 ? baseLevelName : `${baseLevelName} (Versión ${pastRuns.length + 1})`;
+
+    // If it's a new version/block of an existing level, save it as a new level option in the database
+    let levelToSave = levelName;
+    if (versionName !== levelName) {
+        try {
+            const levelResponse = await fetch(`${API_BASE}/levels`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: versionName })
+            });
+            if (levelResponse.ok) {
+                levelToSave = versionName;
+                await loadLevels(versionName);
+            }
+        } catch (err) {
+            console.error("Error creating new level version in database:", err);
+        }
+    }
 
     // Connect SSE
     connectSSE();
@@ -3905,7 +4054,7 @@ function startLevelEmission(levelName) {
     const topicFilter = filterEl ? filterEl.value : 'TODOS';
     activeLevelRun = {
         id: Date.now(),
-        level: levelName,
+        level: levelToSave,
         versionName: versionName,
         startTime: startTime.toISOString(),
         endTime: null,
@@ -3950,11 +4099,11 @@ function stopActiveLevelRun(finalStatus = 'COMPLETADO') {
         activeLevelRun.endTime = activeLevelRun.pausedTime || new Date().toISOString();
         activeLevelRun.status = finalStatus;
         activeLevelRun.lastUpdated = new Date().toISOString();
-        
+
         // Save state
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
         saveLevelRunToDb(activeLevelRun);
-        
+
         logAction(`Monitoreo finalizado para ${activeLevelRun.versionName}. Estado: ${finalStatus}`);
         activeLevelRun = null;
     }
@@ -4124,7 +4273,7 @@ function renderLevelSummaryTable() {
 
     levelRuns.forEach(run => {
         const tr = document.createElement('tr');
-        
+
         const startText = formatDatetime(run.startTime);
         const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
         const durationText = formatDurationSecs(run.duration);
@@ -4133,7 +4282,7 @@ function renderLevelSummaryTable() {
         const receivedText = formatNum(run.totalReceived || 0);
         const successText = formatNum(run.totalSuccess || 0);
         const dltText = formatNum(run.totalDlt || 0);
-        
+
         let statusClass = 'badge-status-failed'; // default fallback
         if (run.status === 'COMPLETADO') {
             statusClass = 'badge-status-success';
@@ -4200,7 +4349,7 @@ function renderLevelSummaryTable() {
     if (window.lucide) lucide.createIcons();
 }
 
-window.toggleLevelRunChart = function(runId, button) {
+window.toggleLevelRunChart = function (runId, button) {
     const masterRow = document.getElementById(`level-run-row-${runId}`);
     let detailsRow = document.getElementById(`level-run-details-row-${runId}`);
 
@@ -4221,7 +4370,7 @@ window.toggleLevelRunChart = function(runId, button) {
         }
         renderLevelRunDetailsRow(runId, masterRow);
     }
-    
+
     // Sync top toggle button label & icon
     const btnToggleAll = document.getElementById('btn-toggle-all-charts');
     const lblToggleAll = document.getElementById('lbl-toggle-all-charts');
@@ -4236,13 +4385,13 @@ window.toggleLevelRunChart = function(runId, button) {
     if (window.lucide) lucide.createIcons();
 };
 
-window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
+window.renderLevelRunDetailsRow = function (runId, masterRowElement) {
     const run = levelRuns.find(item => item.id === runId);
     if (!run) return;
 
     let detailsRow = document.getElementById(`level-run-details-row-${runId}`);
     const isNew = !detailsRow;
-    
+
     if (isNew) {
         detailsRow = document.createElement('tr');
         detailsRow.id = `level-run-details-row-${runId}`;
@@ -4250,12 +4399,12 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
     }
 
     const mode = levelRunChartModes[runId] || 'bar';
-    
+
     const startText = formatDatetime(run.startTime);
     const endText = run.endTime ? formatDatetime(run.endTime) : 'En proceso...';
     const durationText = formatDurationSecs(run.duration);
     const lastUpdatedText = run.lastUpdated ? formatDatetime(run.lastUpdated) : startText;
-    
+
     let statusClass = 'badge-status-failed';
     if (run.status === 'COMPLETADO') {
         statusClass = 'badge-status-success';
@@ -4330,11 +4479,11 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
         // SVG Donuts segments
         const r = 40;
         const circ = 2 * Math.PI * r; // ~251.3
-        
+
         const sStroke = (success / totalSum) * circ;
         const dStroke = (dlt / totalSum) * circ;
         const pStroke = (pending / totalSum) * circ;
-        
+
         const sOffset = 0;
         const dOffset = -sStroke;
         const pOffset = -(sStroke + dStroke);
@@ -4466,11 +4615,11 @@ window.renderLevelRunDetailsRow = function(runId, masterRowElement) {
     if (isNew) {
         masterRowElement.parentNode.insertBefore(detailsRow, masterRowElement.nextSibling);
     }
-    
+
     if (window.lucide) lucide.createIcons();
 };
 
-window.changeLevelRunChartMode = function(runId, mode) {
+window.changeLevelRunChartMode = function (runId, mode) {
     levelRunChartModes[runId] = mode;
     const masterRow = document.getElementById(`level-run-row-${runId}`);
     if (masterRow) {
@@ -4478,17 +4627,17 @@ window.changeLevelRunChartMode = function(runId, mode) {
     }
 };
 
-window.toggleAllLevelRunCharts = function() {
+window.toggleAllLevelRunCharts = function () {
     if (levelRuns.length === 0) return;
-    
+
     const allExpanded = levelRuns.every(run => expandedLevelRunIds.has(run.id));
-    
+
     levelRuns.forEach(run => {
         const masterRow = document.getElementById(`level-run-row-${run.id}`);
         if (!masterRow) return;
-        
+
         const btnToggle = masterRow.querySelector('.btn-toggle-run-chart');
-        
+
         if (allExpanded) {
             // Collapse all
             const detailsRow = document.getElementById(`level-run-details-row-${run.id}`);
@@ -4512,7 +4661,7 @@ window.toggleAllLevelRunCharts = function() {
             }
         }
     });
-    
+
     // Sync top toggle button label & icon
     const btnToggleAll = document.getElementById('btn-toggle-all-charts');
     const lblToggleAll = document.getElementById('lbl-toggle-all-charts');
@@ -4523,11 +4672,11 @@ window.toggleAllLevelRunCharts = function() {
             btnToggleAll.innerHTML = `<i data-lucide="expand" style="width: 14px; height: 14px; margin-right: 4px;"></i> <span id="lbl-toggle-all-charts">Expandir Gráficos</span>`;
         }
     }
-    
+
     if (window.lucide) lucide.createIcons();
 };
 
-window.deleteLevelRun = async function(runId, runName, btn) {
+window.deleteLevelRun = async function (runId, runName, btn) {
     const confirmed = await showConfirmModal(
         'Eliminar Registro',
         `¿Estás seguro de que deseas eliminar el registro del nivel "${runName}"? Esta acción es irreversible.`,
@@ -4541,11 +4690,11 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                 method: 'DELETE'
             });
             const result = await response.json();
-            
+
             if (response.ok && result.success) {
                 showToast('Registro Eliminado', `Se ha eliminado el registro de "${runName}".`, 'success');
                 logAction(`Registro de nivel "${runName}" eliminado.`);
-                
+
                 // Remove from local list
                 levelRuns = levelRuns.filter(r => r.id !== runId);
                 localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
@@ -4555,7 +4704,7 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                 localStorage.removeItem(`run_received_${runId}`);
                 localStorage.removeItem(`run_success_${runId}`);
                 localStorage.removeItem(`run_dlt_${runId}`);
-                
+
                 // If the deleted run was the active run
                 if (activeLevelRun && activeLevelRun.id === runId) {
                     if (activeLevelIntervalId) {
@@ -4565,13 +4714,13 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                     activeLevelRun = null;
                     updateLiveInfoPanel();
                 }
-                
+
                 // Show/hide sidebar tab
                 const sidebarTab = document.getElementById('menu-item-level-summary-container');
                 if (sidebarTab) {
                     sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
                 }
-                
+
                 // If no more level runs and currently on the summary tab, navigate back to dashboard
                 if (levelRuns.length === 0) {
                     const activeTab = document.querySelector('.menu-item.active');
@@ -4580,7 +4729,7 @@ window.deleteLevelRun = async function(runId, runName, btn) {
                         if (dashboardMenuItem) dashboardMenuItem.click();
                     }
                 }
-                
+
                 renderLevelSummaryTable();
             } else {
                 showToast('Error', result.message || 'No se pudo eliminar el registro.', 'error');
@@ -4597,7 +4746,7 @@ window.deleteLevelRun = async function(runId, runName, btn) {
 function handleManualReconnection() {
     const selectLevelFlow = document.getElementById('select-level-flow');
     const selectedLevel = selectLevelFlow ? selectLevelFlow.value : '';
-    
+
     if (!selectedLevel) {
         showToast('Nivel Requerido', 'Por favor, seleccione un nivel o flujo de procesamiento antes de conectar.', 'warning');
         if (selectLevelFlow) {
@@ -4627,7 +4776,7 @@ async function loadLevelRuns() {
         if (!response.ok) throw new Error('Level runs API error');
         const json = await response.json();
         levelRuns = json.data || [];
-        
+
         // Reconcile durations and metrics from localStorage
         levelRuns.forEach(run => {
             const localDur = localStorage.getItem(`run_duration_${run.id}`);
@@ -4657,10 +4806,10 @@ async function loadLevelRuns() {
         if (sidebarTab) {
             sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
         }
-        
+
         // Sync local storage state to match DB
         localStorage.setItem('levelRuns', JSON.stringify(levelRuns));
-        
+
         // Find if there is an active run
         activeLevelRun = levelRuns.find(run => run.status === 'PROCESANDO');
         if (activeLevelRun) {
@@ -4673,13 +4822,13 @@ async function loadLevelRuns() {
             // Automatically connect SSE on load/refresh if there is an active processing run
             connectSSE();
         }
-        
+
         updateLiveInfoPanel();
         renderLevelSummaryTable();
     } catch (error) {
         console.error('Failed to load level runs from database, falling back to LocalStorage:', error);
         levelRuns = JSON.parse(localStorage.getItem('levelRuns') || '[]');
-        
+
         // Reconcile durations and metrics from localStorage in fallback
         levelRuns.forEach(run => {
             const localDur = localStorage.getItem(`run_duration_${run.id}`);
@@ -4700,12 +4849,12 @@ async function loadLevelRuns() {
             const localRealEndTime = localStorage.getItem(`run_real_end_time_${run.id}`);
             if (localRealEndTime) run.realEndTime = localRealEndTime || run.realEndTime;
         });
-        
+
         const sidebarTab = document.getElementById('menu-item-level-summary-container');
         if (sidebarTab) {
             sidebarTab.style.display = levelRuns.length > 0 ? 'block' : 'none';
         }
-        
+
         activeLevelRun = levelRuns.find(run => run.status === 'PROCESANDO');
         if (activeLevelRun) {
             const selectLevelFlow = document.getElementById('select-level-flow');
@@ -4920,10 +5069,10 @@ function updateActiveLevelRunMetrics() {
         } else {
             localStorage.removeItem(`run_real_end_time_${activeLevelRun.id}`);
         }
-        
+
         // Update UI
         updateLiveInfoPanel();
-        
+
         // Also update table cells directly if table row exists in level summary view
         const receivedCell = document.getElementById(`received-val-${activeLevelRun.id}`);
         if (receivedCell) receivedCell.textContent = formatNum(activeLevelRun.totalReceived);
@@ -4949,12 +5098,12 @@ function clearLevelRunsLocalStorage() {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && (key.startsWith('run_duration_') || 
-                     key.startsWith('run_real_duration_') || 
-                     key.startsWith('run_real_end_time_') || 
-                     key.startsWith('run_received_') || 
-                     key.startsWith('run_success_') || 
-                     key.startsWith('run_dlt_'))) {
+        if (key && (key.startsWith('run_duration_') ||
+            key.startsWith('run_real_duration_') ||
+            key.startsWith('run_real_end_time_') ||
+            key.startsWith('run_received_') ||
+            key.startsWith('run_success_') ||
+            key.startsWith('run_dlt_'))) {
             keysToRemove.push(key);
         }
     }
@@ -4962,7 +5111,7 @@ function clearLevelRunsLocalStorage() {
 }
 
 // Helpers for DLT errors filtering and export
-window.exportFilteredDltErrors = async function() {
+window.exportFilteredDltErrors = async function () {
     const searchQuery = document.getElementById('input-search-dlt')?.value.trim() || '';
     const msFilter = document.getElementById('select-filter-dlt-ms')?.value || '';
     const topicFilter = document.getElementById('select-filter-dlt-topic')?.value || '';
@@ -4974,9 +5123,13 @@ window.exportFilteredDltErrors = async function() {
             page: 0,
             size: 1000000,
             microservice: msFilter,
+            microserviceMode: dltFilterMsMode,
             topic: topicFilter,
+            topicMode: dltFilterTopicMode,
             status: statusFilter,
+            statusMode: dltFilterStatusMode,
             errorType: typeFilter,
+            errorTypeMode: dltFilterTypeMode,
             search: searchQuery
         });
 
@@ -4992,7 +5145,7 @@ window.exportFilteredDltErrors = async function() {
 
         let csvContent = '\uFEFF'; // UTF-8 BOM
         csvContent += 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
-        
+
         list.forEach(item => {
             const row = [
                 item.dltId,
@@ -5019,7 +5172,7 @@ window.exportFilteredDltErrors = async function() {
 };
 
 // Helpers for Level Summary runs export
-window.exportSingleLevelRun = function(runId) {
+window.exportSingleLevelRun = function (runId) {
     const run = levelRuns.find(r => r.id === runId);
     if (!run) return;
 
@@ -5058,7 +5211,7 @@ window.exportSingleLevelRun = function(runId) {
     showToast('Exportación Exitosa', `Se exportó el resumen de "${run.versionName}".`, 'success');
 };
 
-window.exportAllLevelRuns = function() {
+window.exportAllLevelRuns = function () {
     if (levelRuns.length === 0) {
         showToast('Sin datos', 'No hay registros de niveles que exportar.', 'warning');
         return;
