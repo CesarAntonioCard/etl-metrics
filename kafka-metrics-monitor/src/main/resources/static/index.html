@@ -12,7 +12,7 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500;600&display=swap"
         rel="stylesheet">
     <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@0.468.0"></script>
     <!-- Vanilla CSS Custom Design -->
     <link rel="stylesheet" href="style.css">
 </head>
@@ -24,7 +24,7 @@
         <div class="sidebar-top">
             <div class="sidebar-brand">
                 <i data-lucide="activity" style="width: 28px; height: 28px;"></i>
-                <h1>MS4M ETL Monitor</h1>
+                <h1>ETL Metrics Monitor</h1>
             </div>
             <ul class="menu-list">
                 <li>
@@ -476,7 +476,7 @@
                                     <th style="width: 90px; padding-left: 0; padding-right: 0;">ID</th>
                                     <th style="width: 250px; padding-left: 0; padding-right: 0;">Microservicio</th>
                                     <th style="width: 350px; padding-left: 0; padding-right: 0;">Tema (Topic)</th>
-                                    <th style="width: 110px; padding-left: 0; padding-right: 0;">ControlSense ID</th>
+                                    <th style="width: 110px; padding-left: 0; padding-right: 0;">Record Key</th>
                                     <th style="width: 350px;">Tipo de Error</th>
                                     <th style="text-align: center;">Intentos</th>
                                     <th style="text-align: left;">Estado</th>
@@ -599,7 +599,7 @@
                             a enviar (TypeId):</label>
                         <input type="text" id="input-reprocess-header-type" class="input-custom"
                             style="width: 100%; margin-bottom: 4px;"
-                            placeholder="Ej: pe.ms4m.kafka.etl.metrics.dto.LevelEntity" />
+                            placeholder="Ej: com.example.dto.MyEntity" />
                         <label for="select-reprocess-topic-type"
                             style="font-size: 0.8rem; font-weight: 600; color: var(--text-main);">Relanzar a tipo de
                             tópico:</label>

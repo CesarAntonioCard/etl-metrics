@@ -1,0 +1,59 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-etl_metrics}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.0
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092}
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  monitor:
+    build:
+      context: .
+      dockerfile: kafka-metrics-monitor/Dockerfile
+    ports:
+      - "${MONITOR_PORT:-8080}:8080"
+    environment:
+      ENV_PROFILE: local
+      SERVER_PORT: 8080
+      LOCAL_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-etl_metrics}
+      LOCAL_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      LOCAL_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      LOCAL_KAFKA_BOOTSTRAP_SERVERS: kafka:${KAFKA_PORT:-9092}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+volumes:
+  pgdata:

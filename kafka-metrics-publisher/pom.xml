@@ -5,13 +5,15 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>pe.ms4m.kafka.etl</groupId>
-        <artifactId>metrics</artifactId>
-        <version>0.0.1-SNAPSHOT</version>
+        <groupId>com.etl.metrics</groupId>
+        <artifactId>etl-metrics-parent</artifactId>
+        <version>1.0.0</version>
     </parent>
 
     <packaging>jar</packaging>
     <artifactId>kafka-metrics-publisher</artifactId>
+    <name>Kafka ETL Metrics Publisher</name>
+    <description>Spring Boot Starter that automatically publishes Kafka consumer metrics (received, success, DLT) to Kafka topics via AOP.</description>
 
     <dependencies>
         <dependency>

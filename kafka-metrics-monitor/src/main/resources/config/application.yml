@@ -1,4 +1,3 @@
-#debug: true
 server:
   port: ${SERVER_PORT:8080}
   servlet:
@@ -11,6 +10,16 @@ spring:
     active: ${ENV_PROFILE:local}
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+  flyway:
+    enabled: true
+    schemas: METRICS
+    locations: classpath:db/migration
+    create-schemas: true
+    default-schema: METRICS
+
+metrics:
+  cors:
+    allowed-origins: "*"
 
 springdoc:
   api-docs:
@@ -24,9 +33,17 @@ springdoc:
     tryItOutEnabled: true
     filter: true
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+
 logging:
   level:
-    org.springdoc: DEBUG
-    pe.ms4m: INFO
+    com.etl: INFO
     org.apache.kafka: WARN
     org.springframework.kafka: WARN

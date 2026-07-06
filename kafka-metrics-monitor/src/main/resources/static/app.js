@@ -974,13 +974,13 @@ function initControlListeners() {
             const res = await response.json();
             const selectedItems = res.data?.items || [];
 
-            let csvContent = 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+            let csvContent = 'ID,Microservicio,Topic,recordKey,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
             selectedItems.forEach(item => {
                 const row = [
                     item.dltId,
                     `"${(item.microservice || '').replace(/"/g, '""')}"`,
                     `"${item.topic.replace(/"/g, '""')}"`,
-                    `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                    `"${(item.recordKey || '').replace(/"/g, '""')}"`,
                     `"${item.errorType.replace(/"/g, '""')}"`,
                     `"${item.errorMessage.replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
                     item.reprocessCount,
@@ -2861,7 +2861,7 @@ function renderDltTable(totalItems, totalPages) {
             <td style="padding-left: 0; padding-right: 0;"><strong style="color: var(--primary)">#${dlt.dltId}</strong></td>
             <td style="padding-left: 0; padding-right: 0;">${dlt.microservice || 'N/A'}</td>
             <td style="padding-left: 0; padding-right: 0;">${dlt.topic}</td>
-            <td style="text-align: center;padding-left: 0; padding-right: 0;"><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.controlSenseId || 'N/A'}</code></td>
+            <td style="text-align: center;padding-left: 0; padding-right: 0;"><code style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 2px 4px; border-radius: 4px;">${dlt.recordKey || 'N/A'}</code></td>
             <td>
                 <span style="color: #fda4af; background: rgba(225, 29, 72, 0.1); border: 1px solid rgba(225, 29, 72, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 500; display: inline-block; max-width: 100%; word-break: break-all; overflow-wrap: anywhere; white-space: normal;">
                     ${shortenErrorType(dlt.errorType)}
@@ -5144,14 +5144,14 @@ window.exportFilteredDltErrors = async function () {
         }
 
         let csvContent = '\uFEFF'; // UTF-8 BOM
-        csvContent += 'ID,Microservicio,Topic,ControlSenseID,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
+        csvContent += 'ID,Microservicio,Topic,recordKey,ErrorType,ErrorMessage,ReprocessCount,ReprocessedSuccessfully,LastReprocessResult,OriginalValue\n';
 
         list.forEach(item => {
             const row = [
                 item.dltId,
                 `"${(item.microservice || '').replace(/"/g, '""')}"`,
                 `"${(item.topic || '').replace(/"/g, '""')}"`,
-                `"${(item.controlSenseId || '').replace(/"/g, '""')}"`,
+                `"${(item.recordKey || '').replace(/"/g, '""')}"`,
                 `"${(item.errorType || '').replace(/"/g, '""')}"`,
                 `"${(item.errorMessage || '').replace(/[\n\r]/g, ' ').replace(/"/g, '""')}"`,
                 item.reprocessCount,

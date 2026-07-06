@@ -11,9 +11,9 @@
 
 	<packaging>pom</packaging>
 
-	<groupId>pe.ms4m.kafka.etl</groupId>
-	<artifactId>metrics</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<groupId>com.etl.metrics</groupId>
+	<artifactId>etl-metrics-parent</artifactId>
+	<version>1.0.0</version>
 
 	<properties>
 		<maven.compiler.source>21</maven.compiler.source>
@@ -22,18 +22,20 @@
 		<maven.deploy.skip>false</maven.deploy.skip>
 	</properties>
 
+	<!--
+	Distribution management for Maven Central or your private registry.
+	Uncomment and configure for your repository:
 	<distributionManagement>
 		<repository>
-			<id>kafka-metrics-publisher</id>
-			<url>https://pkgs.dev.azure.com/MS4M/6bc688eb-3f58-4fd2-8e3d-fc5c49b9cbb2/_packaging/kafka-metrics-publisher/maven/v1</url>
-			<releases>
-				<enabled>true</enabled>
-			</releases>
-			<snapshots>
-				<enabled>true</enabled>
-			</snapshots>
+			<id>your-repo-id</id>
+			<url>https://your-registry.example.com/releases</url>
 		</repository>
+		<snapshotRepository>
+			<id>your-repo-id</id>
+			<url>https://your-registry.example.com/snapshots</url>
+		</snapshotRepository>
 	</distributionManagement>
+	-->
 
 	<dependencies>
 		<dependency>

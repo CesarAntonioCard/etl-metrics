@@ -1,13 +1,13 @@
 server:
-  port: 8069
+  port: ${LOCAL_SERVER_PORT:8069}
 
 spring:
   datasource:
     driver-class-name: org.postgresql.Driver
-    url: jdbc:postgresql://localhost:5436/CSCloudNew
-    name: CSCloudNew
-    username: adminms4m
-    password: R3ZwXZTJMsHqOY_p
+    url: ${LOCAL_DATASOURCE_URL:jdbc:postgresql://localhost:5432/etl_metrics}
+    name: ${LOCAL_DATASOURCE_NAME:etl_metrics}
+    username: ${LOCAL_DATASOURCE_USERNAME:postgres}
+    password: ${LOCAL_DATASOURCE_PASSWORD:postgres}
     type: com.zaxxer.hikari.HikariDataSource
     hikari:
       pool-name: kafka-metrics-monitor-pool
@@ -28,12 +28,10 @@ spring:
     show-sql: false
 
   kafka:
-    bootstrap-servers: localhost:9094
-    #,localhost:9095,localhost:9096
+    bootstrap-servers: ${LOCAL_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
       group-id: kafka-metrics-monitor-group
 
-  logging:
-    level:
-      pe.ms4m: DEBUG
-      org.springdoc: DEBUG
+logging:
+  level:
+    com.etl: DEBUG

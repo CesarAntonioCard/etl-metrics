@@ -3,6 +3,15 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
+*.p12
+*.jks
+*.log
+logs/
+.env
+node_modules/
+.DS_Store
+build/
+out/
 
 ### STS ###
 .apt_generated
@@ -25,7 +34,7 @@ target/
 /dist/
 /nbdist/
 /.nb-gradle/
-build/
+/build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 
